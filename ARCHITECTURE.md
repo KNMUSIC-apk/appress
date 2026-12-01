@@ -21,9 +21,13 @@
                          │ có                               │ chưa
                          ▼                                  ▼
                   QuestionHistory.find          AiClient.solve (một yêu cầu tại một lúc)
-                         │                                  │ timeout, retry, lỗi phân loại
+                         │                                  │ timeout, phân loại lỗi
                          │                                  ▼
-                         │                      AiProvider (GeminiProvider → REST generateContent, key từ ApiKeyStore)
+                         │                      ProviderChain (AiProvider): thử theo thứ tự ưu tiên,
+                         │                        bỏ qua nhà cung cấp đang nghỉ
+                         │                        ├─ OpenAiCompatibleProvider (OpenAI, Groq, OpenRouter, Mistral)
+                         │                        └─ GeminiProvider (REST generateContent)
+                         │                        key và model đọc từ ProviderSettingsStore
                          │                                  │ văn bản thô
                          │                                  ▼
                          │                      AnswerParser → Answer | Unclear
@@ -41,9 +45,9 @@
 |---|---|---|---|
 | Logic nghiệp vụ | `core/` | Không | Có unit test; chạy trên JVM |
 | Hệ thống & phần cứng | `capture/`, `overlay/` | Có | Service, MediaProjection, WindowManager |
-| Nhà cung cấp AI | `ai/` | Không (`HttpURLConnection`) | Thêm nhà cung cấp mới bằng cách implement `AiProvider` |
-| Cài đặt | `settings/` | Android Keystore | `ApiKeyStore`: API key mã hóa AES-GCM, tên model lưu thường |
-| Giao diện | `ui/` | Compose | Chỉ đọc `MonitorState`, gọi service, màn Cài đặt |
+| Nhà cung cấp AI | `ai/` | Không (`HttpURLConnection`) | `ProviderChain` gom nhiều `AiProvider`; `ProviderHealth` giữ trạng thái lỗi |
+| Cài đặt | `settings/` | Android Keystore | `ProviderSettingsStore`: key mã hóa AES-GCM (`SecretBox`); model, bật/tắt, thứ tự lưu thường |
+| Giao diện | `ui/` | Compose | Chỉ đọc `MonitorState` và `ProviderHealth`; gọi `ProviderManager`; màn Cài đặt trong `SettingsScreen.kt` |
 | Ghép nối | `AppContainer` | Không | Khởi tạo thủ công các singleton; `init` trong `Application` |
 
 ## Quyết định quan trọng
@@ -54,9 +58,12 @@
 - **Không bịa đáp án.** Parser từ chối đáp án ngoài A–D, đáp án rỗng, độ tin cậy dưới 0.5.
 - **Lỗi được phân loại.** `TIMEOUT`, `OFFLINE`, `NOT_CONFIGURED`, `UNKNOWN`. Chỉ `TIMEOUT` và `OFFLINE` được thử lại; `NOT_CONFIGURED` và lỗi dịch vụ thì không.
 - **Không có DI framework.** `AppContainer` là đủ cho app nhỏ này.
-- **API key do người dùng nhập, không đóng gói.** Key được mã hóa AES-GCM bằng khóa trong Android Keystore, rồi lưu trong SharedPreferences riêng của app. Provider đọc key mỗi lần gọi nên đổi key có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
-- **Không có key thì không giải.** `ScreenCaptureService` báo "Chưa nhập API key" và không gọi AI; nút Bắt đầu chuyển sang màn Cài đặt.
-- **Gọi REST không cần SDK.** `GeminiProvider` dùng `HttpURLConnection`, header `x-goog-api-key`, và `responseMimeType: application/json`. Lỗi HTTP được ánh xạ sang thông báo tiếng Việt có hướng dẫn xử lý.
+- **API key do người dùng nhập, không đóng gói.** Mỗi nhà cung cấp có key riêng, được mã hóa AES-GCM bằng khóa trong Android Keystore (`SecretBox`) và lưu trong SharedPreferences của app. Provider đọc key và model mỗi lần gọi nên thay đổi có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
+- **Fallback theo chuỗi, không thử lại cả chuỗi.** `ProviderChain` thử từng nhà cung cấp theo thứ tự. Lỗi được phân loại (`FailureReason`) để quyết định thời gian nghỉ: 429 theo `Retry-After` (mặc định 60 giây), 5xx và mất mạng 30 giây, key sai đến khi key đổi, lỗi model 60 giây, bị chặn nội dung thì không nghỉ. `AiClient` dùng `maxAttempts = 1` và timeout 45 giây cho cả chuỗi, vì chuỗi đã tự chuyển.
+- **Một API tương thích OpenAI cho bốn nhà cung cấp.** OpenAI, Groq, OpenRouter và Mistral đều dùng `/chat/completions` với `Authorization: Bearer`, nên dùng chung `OpenAiCompatibleProvider` với base URL khác nhau. Gemini có REST riêng nên giữ `GeminiProvider`.
+- **Không có key thì không giải.** `ScreenCaptureService` kiểm tra `ProviderManager.hasUsable()` và báo trong trạng thái; nút Bắt đầu chuyển sang màn Cài đặt.
+- **Giới hạn chỉ hiện khi có dữ liệu thật.** `limitFrom` chỉ đọc `x-ratelimit-*`. Nhà cung cấp không trả header thì UI nói rõ là không có thông tin.
+- **Gọi HTTP không cần SDK.** `httpCall` dùng `HttpURLConnection`. Unit test dùng MockWebServer vì `com.sun.net.httpserver` không có trên classpath unit test của Android.
 
 ## Vòng đời tài nguyên
 
