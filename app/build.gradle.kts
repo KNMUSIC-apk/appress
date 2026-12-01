@@ -34,7 +34,6 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.security.crypto)
     implementation(libs.mlkit.text.recognition)
 
     implementation(libs.androidx.core.ktx)

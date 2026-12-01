@@ -53,7 +53,7 @@ App không chứa API key. Bạn nhập key ngay trong app:
 
 Cách lưu key:
 
-- Key được mã hóa bằng Android Keystore (`EncryptedSharedPreferences`) và chỉ nằm trên máy này.
+- Key được mã hóa AES-GCM bằng khóa trong Android Keystore và chỉ nằm trên máy này.
 - Key không nằm trong APK, mã nguồn, log hay file build.
 - Bấm **Xóa key** để xóa khỏi máy. Gỡ app cũng xóa key.
 

@@ -42,7 +42,7 @@
 | Logic nghiệp vụ | `core/` | Không | Có unit test; chạy trên JVM |
 | Hệ thống & phần cứng | `capture/`, `overlay/` | Có | Service, MediaProjection, WindowManager |
 | Nhà cung cấp AI | `ai/` | Không (`HttpURLConnection`) | Thêm nhà cung cấp mới bằng cách implement `AiProvider` |
-| Cài đặt | `settings/` | Keystore (security-crypto) | `ApiKeyStore`: API key và tên model, mã hóa trên máy |
+| Cài đặt | `settings/` | Android Keystore | `ApiKeyStore`: API key mã hóa AES-GCM, tên model lưu thường |
 | Giao diện | `ui/` | Compose | Chỉ đọc `MonitorState`, gọi service, màn Cài đặt |
 | Ghép nối | `AppContainer` | Không | Khởi tạo thủ công các singleton; `init` trong `Application` |
 
@@ -54,7 +54,7 @@
 - **Không bịa đáp án.** Parser từ chối đáp án ngoài A–D, đáp án rỗng, độ tin cậy dưới 0.5.
 - **Lỗi được phân loại.** `TIMEOUT`, `OFFLINE`, `NOT_CONFIGURED`, `UNKNOWN`. Chỉ `TIMEOUT` và `OFFLINE` được thử lại; `NOT_CONFIGURED` và lỗi dịch vụ thì không.
 - **Không có DI framework.** `AppContainer` là đủ cho app nhỏ này.
-- **API key do người dùng nhập, không đóng gói.** Key được lưu bằng `EncryptedSharedPreferences` (khóa AES-GCM trong Android Keystore). Provider đọc key mỗi lần gọi nên đổi key có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
+- **API key do người dùng nhập, không đóng gói.** Key được mã hóa AES-GCM bằng khóa trong Android Keystore, rồi lưu trong SharedPreferences riêng của app. Provider đọc key mỗi lần gọi nên đổi key có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
 - **Không có key thì không giải.** `ScreenCaptureService` báo "Chưa nhập API key" và không gọi AI; nút Bắt đầu chuyển sang màn Cài đặt.
 - **Gọi REST không cần SDK.** `GeminiProvider` dùng `HttpURLConnection`, header `x-goog-api-key`, và `responseMimeType: application/json`. Lỗi HTTP được ánh xạ sang thông báo tiếng Việt có hướng dẫn xử lý.
 
