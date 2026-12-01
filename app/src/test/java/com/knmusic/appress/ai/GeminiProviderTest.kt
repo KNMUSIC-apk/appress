@@ -2,8 +2,11 @@ package com.knmusic.appress.ai
 
 import com.knmusic.appress.core.AiNotConfiguredException
 import com.knmusic.appress.core.AiServiceException
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -11,10 +14,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
-import java.net.InetSocketAddress
 
 class GeminiProviderTest {
-    private lateinit var server: HttpServer
+    private lateinit var server: MockWebServer
     @Volatile private var status = 200
     @Volatile private var response = "{}"
     @Volatile private var seenKey: String? = null
@@ -23,28 +25,30 @@ class GeminiProviderTest {
 
     @Before
     fun startServer() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { ex ->
-            seenKey = ex.requestHeaders.getFirst("x-goog-api-key")
-            seenPath = ex.requestURI.path
-            seenBody = ex.requestBody.readBytes().toString(Charsets.UTF_8)
-            val bytes = response.toByteArray(Charsets.UTF_8)
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(status, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
+        server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                seenKey = request.headers["x-goog-api-key"]
+                seenPath = request.path
+                seenBody = request.body.readUtf8()
+                return MockResponse()
+                    .setResponseCode(status)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(response)
+            }
         }
         server.start()
     }
 
     @After
     fun stopServer() {
-        server.stop(0)
+        server.shutdown()
     }
 
     private fun provider(key: String? = "test-key", model: String = "gemini-test") = GeminiProvider(
         apiKey = { key },
         model = { model },
-        baseUrl = "http://127.0.0.1:${server.address.port}/v1beta",
+        baseUrl = server.url("/v1beta").toString().trimEnd('/'),
     )
 
     private fun call(p: GeminiProvider = provider(), prompt: String = "x"): String =
@@ -52,7 +56,8 @@ class GeminiProviderTest {
 
     @Test
     fun sendsKeyModelAndPromptThenParsesEscapedText() {
-        response = """{"candidates":[{"content":{"parts":[{"text":"Dòng 1\nĐáp \"đúng\""}]}]}]}"""
+        status = 200
+        response = """{"candidates":[{"content":{"parts":[{"text":"Dòng 1\nĐáp \"đúng\""}]}}]}"""
 
         val text = call(prompt = "Câu hỏi \"A\"\nB")
 
@@ -80,6 +85,7 @@ class GeminiProviderTest {
 
     @Test
     fun responseWithoutTextIsServiceException() {
+        status = 200
         response = """{"candidates":[]}"""
         assertThrows(AiServiceException::class.java) { call() }
     }
