@@ -1,50 +1,27 @@
 package com.knmusic.appress.settings
 
-import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import com.knmusic.appress.ai.GeminiProvider
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Key Gemini do người dùng nhập. Key được mã hóa AES-GCM bằng khóa trong Android Keystore,
- * khóa này không rời khỏi phần cứng/hệ điều hành. Không ghi key ra log, không đưa vào APK.
- */
-class ApiKeyStore(context: Context) {
-    private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-
-    val apiKey: String?
-        get() = prefs.getString(KEY_API, null)?.let { decrypt(it) }?.takeIf { it.isNotBlank() }
-
-    val model: String
-        get() = prefs.getString(KEY_MODEL, null)?.takeIf { it.isNotBlank() } ?: GeminiProvider.DEFAULT_MODEL
-
-    fun save(apiKey: String, model: String) {
-        prefs.edit()
-            .putString(KEY_API, encrypt(apiKey.trim()))
-            .putString(KEY_MODEL, model.trim())
-            .apply()
-    }
-
-    fun clearKey() {
-        prefs.edit().remove(KEY_API).apply()
-    }
-
+/** Mã hóa AES-GCM bằng khóa trong Android Keystore. Khóa không bao giờ rời khỏi Keystore. */
+class SecretBox {
     /** Dạng lưu: `base64(iv):base64(ciphertext)`. */
-    private fun encrypt(plain: String): String {
+    fun encrypt(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipherText, Base64.NO_WRAP)
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(cipherText, Base64.NO_WRAP)
     }
 
     /** Trả về null nếu dữ liệu hỏng hoặc khóa đã mất; khi đó người dùng nhập lại key. */
-    private fun decrypt(stored: String): String? = try {
+    fun decrypt(stored: String): String? = try {
         val parts = stored.split(":", limit = 2)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
@@ -72,9 +49,7 @@ class ApiKeyStore(context: Context) {
     }
 
     private companion object {
-        const val FILE = "ai_settings"
-        const val KEY_API = "gemini_api_key"
-        const val KEY_MODEL = "gemini_model"
+        // Giữ alias cũ để key Gemini đã lưu từ bản trước vẫn giải mã được.
         const val KEY_ALIAS = "appress_gemini_key"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

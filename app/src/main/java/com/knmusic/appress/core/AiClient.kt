@@ -18,7 +18,7 @@ interface AiProvider {
 class AiNotConfiguredException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** Lỗi phía dịch vụ AI (quota, model, máy chủ), không phải lỗi mạng. */
-class AiServiceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class AiServiceException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 enum class FailureKind { TIMEOUT, OFFLINE, NOT_CONFIGURED, UNKNOWN }
 
