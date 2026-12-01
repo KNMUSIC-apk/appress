@@ -1,0 +1,27 @@
+package com.knmusic.appress.core
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class MonitorStatus { IDLE, RUNNING, PAUSED }
+
+data class MonitorUiState(
+    val status: MonitorStatus = MonitorStatus.IDLE,
+    val startedAtMillis: Long? = null,
+    val latestQuestion: String? = null,
+    val latestAnswer: Answer? = null,
+    val solving: Boolean = false,
+    val aiMessage: String = "Chưa có yêu cầu AI",
+)
+
+/** Trạng thái giám sát dùng chung giữa service, overlay và giao diện. */
+object MonitorState {
+    private val _state = MutableStateFlow(MonitorUiState())
+    val state: StateFlow<MonitorUiState> = _state.asStateFlow()
+
+    fun update(transform: (MonitorUiState) -> MonitorUiState) {
+        _state.update(transform)
+    }
+}

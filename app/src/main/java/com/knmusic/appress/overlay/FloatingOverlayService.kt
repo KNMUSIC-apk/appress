@@ -1,0 +1,240 @@
+package com.knmusic.appress.overlay
+
+import android.animation.TimeInterpolator
+import android.app.Service
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.IBinder
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.knmusic.appress.core.MonitorState
+import com.knmusic.appress.core.MonitorStatus
+import com.knmusic.appress.capture.ScreenCaptureService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/**
+ * Bong bóng nổi hiển thị đáp án trên ứng dụng khác. Đọc trạng thái từ [MonitorState].
+ * Cần quyền SYSTEM_ALERT_WINDOW; nếu chưa cấp thì service tự dừng.
+ */
+class FloatingOverlayService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val easeOut: TimeInterpolator = PathInterpolator(0.23f, 1f, 0.32f, 1f)
+
+    private var attached = false
+    private lateinit var windowManager: WindowManager
+    private lateinit var params: WindowManager.LayoutParams
+    private lateinit var root: LinearLayout
+    private lateinit var panel: LinearLayout
+    private lateinit var bubble: TextView
+    private lateinit var statusView: TextView
+    private lateinit var questionView: TextView
+    private lateinit var answerView: TextView
+    private lateinit var explanationView: TextView
+    private lateinit var pauseButton: TextView
+    private var lastStatus = MonitorStatus.IDLE
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        windowManager = getSystemService(WindowManager::class.java)
+        buildViews()
+        params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(120)
+        }
+        windowManager.addView(root, params)
+        attached = true
+
+        bubble.alpha = 0f
+        bubble.scaleX = 0.9f
+        bubble.scaleY = 0.9f
+        bubble.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ENTER_MS).setInterpolator(easeOut).start()
+
+        MonitorState.state.onEach { render(it) }.launchIn(scope)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (attached) {
+            runCatching { windowManager.removeView(root) }
+            attached = false
+        }
+        super.onDestroy()
+    }
+
+    private fun render(state: com.knmusic.appress.core.MonitorUiState) {
+        if (!attached) return
+        lastStatus = state.status
+        statusView.text = when {
+            state.solving -> "Đang giải…"
+            state.status == MonitorStatus.RUNNING -> "Đang giám sát"
+            state.status == MonitorStatus.PAUSED -> "Tạm dừng"
+            else -> "Đã dừng"
+        }
+        questionView.text = state.latestQuestion ?: "Đang chờ câu hỏi…"
+        answerView.text = state.latestAnswer?.answer ?: if (state.solving) "…" else "—"
+        explanationView.text = state.latestAnswer?.explanation ?: state.aiMessage
+        pauseButton.text = if (state.status == MonitorStatus.PAUSED) "Tiếp tục" else "Tạm dừng"
+        if (state.status == MonitorStatus.IDLE) stopSelf()
+    }
+
+    private fun buildViews() {
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        bubble = TextView(this).apply {
+            text = "AI"
+            gravity = Gravity.CENTER
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(COLOR_BUBBLE_TEXT)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_ACCENT)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+            setOnTouchListener(DragAndTapListener())
+        }
+        root.addView(bubble)
+
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(COLOR_SURFACE)
+            }
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(300), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        statusView = label(11f, COLOR_MUTED)
+        questionView = label(13f, COLOR_MUTED).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+        answerView = label(40f, COLOR_ACCENT, bold = true).apply { setPadding(0, dp(6), 0, dp(6)) }
+        explanationView = label(14f, COLOR_TEXT).apply { maxLines = 5; ellipsize = android.text.TextUtils.TruncateAt.END }
+        panel.addView(statusView)
+        panel.addView(questionView)
+        panel.addView(answerView)
+        panel.addView(explanationView)
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        pauseButton = action("Tạm dừng") {
+            ScreenCaptureService.send(
+                this,
+                if (lastStatus == MonitorStatus.PAUSED) ScreenCaptureService.ACTION_RESUME else ScreenCaptureService.ACTION_PAUSE,
+            )
+        }
+        controls.addView(pauseButton)
+        controls.addView(action("Dừng") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_STOP) })
+        controls.addView(action("Đóng") { stopSelf() })
+        panel.addView(controls)
+        root.addView(panel)
+    }
+
+    private fun label(size: Float, color: Int, bold: Boolean = false): TextView = TextView(this).apply {
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(null, Typeface.BOLD)
+    }
+
+    private fun action(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(COLOR_ACCENT)
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun togglePanel() {
+        if (panel.visibility == View.VISIBLE) {
+            panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(ENTER_MS).setInterpolator(easeOut)
+                .withEndAction { panel.visibility = View.GONE }
+                .start()
+        } else {
+            panel.pivotX = 0f
+            panel.pivotY = 0f
+            panel.alpha = 0f
+            panel.scaleX = 0.96f
+            panel.scaleY = 0.96f
+            panel.visibility = View.VISIBLE
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ENTER_MS).setInterpolator(easeOut).start()
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    /** Kéo bong bóng để di chuyển; chạm nhẹ (không kéo) để mở hoặc thu panel. */
+    private inner class DragAndTapListener : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var moved = false
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!moved && hypot(dx, dy) > TAP_SLOP_PX) moved = true
+                    if (moved) {
+                        params.x = startX + dx.roundToInt()
+                        params.y = startY + dy.roundToInt()
+                        windowManager.updateViewLayout(root, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!moved) togglePanel()
+            }
+            return true
+        }
+    }
+
+    private companion object {
+        const val ENTER_MS = 180L
+        const val TAP_SLOP_PX = 16f
+        val COLOR_ACCENT = 0xFFF2C078.toInt()
+        val COLOR_SURFACE = 0xFF1B2428.toInt()
+        val COLOR_TEXT = 0xFFF2F5F6.toInt()
+        val COLOR_MUTED = 0xFF9AA8AE.toInt()
+        val COLOR_BUBBLE_TEXT = 0xFF14191C.toInt()
+    }
+}

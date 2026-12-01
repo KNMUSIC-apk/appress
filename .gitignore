@@ -1,0 +1,17 @@
+# Build outputs
+build/
+app/build/
+.gradle/
+.kotlin/
+
+# IDE & local
+.idea/
+*.iml
+local.properties
+
+# Secrets: không commit cấu hình Firebase hoặc khóa ký
+app/google-services.json
+*.jks
+*.keystore
+keystore.properties
+.env
