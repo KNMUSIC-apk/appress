@@ -1,7 +1,6 @@
 package com.knmusic.appress
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onNodeWithText
 import com.knmusic.appress.ui.MainActivity
 import org.junit.Rule
