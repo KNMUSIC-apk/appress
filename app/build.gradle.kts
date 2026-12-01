@@ -4,12 +4,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// google-services.json không nằm trong repo. Nếu có file này thì bật plugin Firebase;
-// nếu không, app vẫn build được và báo "AI chưa cấu hình" khi chạy.
-if (file("google-services.json").exists()) {
-    apply(plugin = "com.google.gms.google-services")
-}
-
 android {
     namespace = "com.knmusic.appress"
     compileSdk = 35
@@ -40,8 +34,7 @@ android {
 }
 
 dependencies {
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.ai)
+    implementation(libs.androidx.security.crypto)
     implementation(libs.mlkit.text.recognition)
 
     implementation(libs.androidx.core.ktx)

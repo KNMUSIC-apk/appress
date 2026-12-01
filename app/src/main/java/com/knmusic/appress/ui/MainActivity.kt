@@ -76,7 +76,15 @@ import com.knmusic.appress.core.MonitorState
 import com.knmusic.appress.core.MonitorStatus
 import com.knmusic.appress.core.MonitorUiState
 import com.knmusic.appress.core.QuestionHistory
+import com.knmusic.appress.ai.GeminiProvider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +92,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AppressTheme {
-                MainScreen()
+                AppRoot()
             }
         }
     }
@@ -130,10 +138,21 @@ private fun AppressTheme(content: @Composable () -> Unit) {
 private val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 @Composable
-private fun MainScreen() {
+private fun AppRoot() {
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    if (showSettings) {
+        SettingsScreen(onBack = { showSettings = false })
+    } else {
+        MainScreen(onOpenSettings = { showSettings = true })
+    }
+}
+
+@Composable
+private fun MainScreen(onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val state by MonitorState.state.collectAsStateWithLifecycle()
     val history by AppContainer.history.entries.collectAsStateWithLifecycle()
+    val hasKey = remember { AppContainer.keys.apiKey != null }
     var canDrawOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canDrawOverlay = Settings.canDrawOverlays(context)
@@ -179,7 +198,14 @@ private fun MainScreen() {
             StatusCard(state, startedAt?.let { now - it } ?: 0L)
             ControlRow(
                 status = state.status,
-                onStart = { captureLauncher.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()) },
+                onStart = {
+                    if (hasKey) {
+                        captureLauncher.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                    } else {
+                        Toast.makeText(context, "Nhập API key Gemini trước", Toast.LENGTH_SHORT).show()
+                        onOpenSettings()
+                    }
+                },
                 onPauseToggle = {
                     ScreenCaptureService.send(
                         context,
@@ -195,6 +221,7 @@ private fun MainScreen() {
                     )
                 })
             }
+            if (!hasKey) AiKeyCard(onOpenSettings = onOpenSettings)
             QuestionCard(state)
             AnswerCard(state)
             HistoryCard(history)
@@ -411,6 +438,162 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
             )
             Spacer(Modifier.height(8.dp))
             content()
+        }
+    }
+}
+
+@Composable
+private fun AiKeyCard(onOpenSettings: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Chưa có API key Gemini. Nhập key trong Cài đặt để AI trả lời.",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            TextButton(onClick = onOpenSettings) { Text("Cài đặt") }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(onBack: () -> Unit) {
+    val store = AppContainer.keys
+    val scope = rememberCoroutineScope()
+    var savedKey by remember { mutableStateOf(store.apiKey) }
+    var keyInput by rememberSaveable { mutableStateOf("") }
+    var modelInput by rememberSaveable { mutableStateOf(store.model) }
+    var showKey by rememberSaveable { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Cài đặt",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = onBack) { Text("Quay lại") }
+            }
+            SectionCard(title = "API key Gemini") {
+                Text(
+                    "Lấy key miễn phí tại Google AI Studio. Key chỉ lưu trên máy này, được mã hóa. Không có key nào trong APK hay mã nguồn.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    savedKey?.let { "Đã lưu key: ••••${it.takeLast(4)}" } ?: "Chưa có key đã lưu",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = keyInput,
+                    onValueChange = { keyInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API key") },
+                    supportingText = {
+                        Text(if (savedKey == null) "Dán key vào đây" else "Để trống nếu chỉ muốn đổi tên model")
+                    },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Ẩn" else "Hiện") } },
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Tên model") },
+                    supportingText = { Text("Mặc định: ${GeminiProvider.DEFAULT_MODEL}") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+                PressableButton(
+                    text = "Lưu",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val newKey = keyInput.trim().ifEmpty { savedKey.orEmpty() }
+                        if (newKey.isEmpty()) {
+                            status = "Nhập API key trước khi lưu"
+                        } else {
+                            runCatching { store.save(newKey, modelInput) }
+                                .onSuccess {
+                                    savedKey = store.apiKey
+                                    keyInput = ""
+                                    status = "Đã lưu"
+                                }
+                                .onFailure { status = "Không lưu được trên máy này" }
+                        }
+                    },
+                )
+                if (savedKey != null) {
+                    Spacer(Modifier.height(10.dp))
+                    PressableButton(
+                        text = "Xóa key",
+                        modifier = Modifier.fillMaxWidth(),
+                        destructive = true,
+                        onClick = {
+                            store.clearKey()
+                            savedKey = null
+                            keyInput = ""
+                            status = "Đã xóa key khỏi máy"
+                        },
+                    )
+                }
+            }
+            SectionCard(title = "Kiểm tra") {
+                Text(
+                    "Kiểm tra dùng key đã lưu, nên bấm Lưu trước khi kiểm tra.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                PressableButton(
+                    text = if (testing) "Đang kiểm tra…" else "Kiểm tra kết nối",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        if (!testing) {
+                            testing = true
+                            status = "Đang gửi yêu cầu tới Gemini…"
+                            scope.launch {
+                                status = try {
+                                    AppContainer.gemini.generate("Trả về JSON {\"ok\": true}")
+                                    "Kết nối thành công"
+                                } catch (e: IOException) {
+                                    "Không có mạng hoặc không tới được Gemini"
+                                } catch (e: Exception) {
+                                    e.message ?: "Lỗi không xác định"
+                                } finally {
+                                    testing = false
+                                }
+                            }
+                        }
+                    },
+                )
+                status?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

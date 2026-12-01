@@ -9,7 +9,7 @@ app/build/
 *.iml
 local.properties
 
-# Secrets: không commit cấu hình Firebase hoặc khóa ký
+# Secrets: không commit khóa ký hoặc file cấu hình có khóa
 app/google-services.json
 *.jks
 *.keystore

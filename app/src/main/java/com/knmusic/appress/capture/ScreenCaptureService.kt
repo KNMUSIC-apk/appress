@@ -171,6 +171,11 @@ class ScreenCaptureService : Service() {
 
     private suspend fun handleText(text: String) {
         val question = AppContainer.detector.detect(text) ?: return
+        if (AppContainer.keys.apiKey == null) {
+            // Không đánh dấu câu này là đã xử lý, để sau khi nhập key vẫn được giải.
+            MonitorState.update { it.copy(latestQuestion = question.stem, aiMessage = "Chưa nhập API key Gemini. Mở Cài đặt để nhập.") }
+            return
+        }
         if (question.fingerprint == lastQuestionKey) return
         lastQuestionKey = question.fingerprint
         MonitorState.update { it.copy(latestQuestion = question.stem) }

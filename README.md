@@ -19,7 +19,7 @@
 
 - Android 10 trở lên (API 29).
 - Android Studio mới nhất (hoặc JDK 17 + Gradle wrapper đi kèm).
-- Một dự án Firebase (để gọi Gemini; xem bên dưới).
+- Một API key Gemini (miễn phí, lấy tại [Google AI Studio](https://aistudio.google.com/app/apikey)).
 
 ## Cấu trúc
 
@@ -33,32 +33,35 @@ app/src/main/java/com/knmusic/appress/
 │   ├── QuestionHistory.kt    # Cache và lịch sử câu đã giải
 │   ├── FrameSignature.kt     # So sánh khung hình rẻ, trước khi OCR
 │   └── MonitorState.kt       # Trạng thái dùng chung cho service, overlay, UI
-├── ai/GeminiProvider.kt      # Gemini Flash qua Firebase AI Logic
+├── ai/GeminiProvider.kt      # Gemini qua REST (generateContent), không cần SDK
+├── settings/ApiKeyStore.kt   # Lưu API key và tên model, mã hóa trên máy
 ├── capture/                  # MediaProjection, ImageReader, ML Kit OCR
 ├── overlay/                  # Bong bóng nổi (WindowManager)
-└── ui/MainActivity.kt        # Giao diện Compose
+└── ui/MainActivity.kt        # Giao diện Compose, gồm màn Cài đặt
 ```
 
 Xem thêm [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Cài đặt Firebase (bắt buộc để nhận đáp án)
+## Nhập API key Gemini
 
-App không chứa API key. Gemini được gọi qua **Firebase AI Logic**, nên cần cấu hình Firebase:
+App không chứa API key. Bạn nhập key ngay trong app:
 
-1. Vào [Firebase console](https://console.firebase.google.com/), tạo project (hoặc dùng project có sẵn).
-2. Thêm ứng dụng Android với package name **`com.knmusic.appress`**.
-3. Tải file `google-services.json` và đặt vào `app/google-services.json`. File này **không được commit** lên GitHub (đã có trong `.gitignore`).
-4. Trong Firebase console, vào **Build → AI Logic → Get started**, chọn **Gemini Developer API** và bật dịch vụ.
-5. Khuyến nghị:
-   - Bật **App Check** (Play Integrity) để chỉ app chính thức gọi được API.
-   - Trong Google Cloud Console → **APIs & Services → Credentials**, giới hạn API key của Android app: chỉ cho phép Firebase AI Logic API, kèm package name và SHA-1 của bản build.
-6. Build lại app. Nếu thiếu cấu hình, màn hình sẽ hiện **"AI chưa được cấu hình"** thay vì trả về đáp án giả.
+1. Lấy key tại [Google AI Studio](https://aistudio.google.com/app/apikey).
+2. Mở app, bấm **Cài đặt** (ở thẻ cảnh báo, hoặc khi bấm **Bắt đầu realtime** lần đầu).
+3. Dán key vào ô **API key**, bấm **Hiện** nếu muốn xem lại, rồi bấm **Lưu**.
+4. Bấm **Kiểm tra kết nối**. Dòng "Kết nối thành công" nghĩa là key và model đều dùng được.
 
-Model mặc định là `gemini-3.5-flash` (xem `GeminiProvider.MODEL`). Trước khi phát hành, hãy kiểm tra lại tên model trong tài liệu Firebase AI Logic.
+Cách lưu key:
+
+- Key được mã hóa bằng Android Keystore (`EncryptedSharedPreferences`) và chỉ nằm trên máy này.
+- Key không nằm trong APK, mã nguồn, log hay file build.
+- Bấm **Xóa key** để xóa khỏi máy. Gỡ app cũng xóa key.
+
+Tên model mặc định là `gemini-3.8-flash`, theo tài liệu REST của Google. Nếu kiểm tra báo lỗi 404 hoặc 400 về model, hãy đổi tên model trong Cài đặt theo [danh sách model hiện tại](https://ai.google.dev/gemini-api/docs/models).
 
 ## Cách dùng
 
-1. Mở app, bấm **Bắt đầu realtime**.
+1. Mở app, nhập API key (xem trên), rồi bấm **Bắt đầu realtime**.
 2. Chấp nhận quyền chụp màn hình của Android. Mỗi lần bắt đầu đều cần cấp lại quyền.
 3. Nếu chưa có quyền hiển thị trên ứng dụng khác, bấm **Cấp quyền** trong thẻ thông báo và bật quyền cho AI Solver.
 4. Mở ứng dụng có câu hỏi. Đáp án hiện trong bong bóng nổi.
@@ -78,11 +81,13 @@ GitHub Actions (`.github/workflows/android.yml`) chạy test, build APK debug v�
 - Chụp màn hình: người dùng phải đồng ý mỗi phiên. Notification thường trực luôn hiện khi đang giám sát.
 - App không dùng `AccessibilityService` và không cố vượt FLAG_SECURE, DRM hay giới hạn chụp màn hình của Android.
 - Ảnh màn hình chỉ được xử lý cục bộ. Chỉ **văn bản câu hỏi** được gửi lên AI.
+- API key do người dùng nhập và lưu trên máy. Đây là đánh đổi có chủ đích: không có key trong APK, nhưng key trên máy vẫn cần giữ kín. Nếu key bị lộ, hãy xóa key đó trong Google AI Studio và tạo key mới.
 
 ## Giới hạn đã biết
 
-- **Chưa build và chưa test trên thiết bị.** Phiên bản AGP, Compose BOM, ML Kit và Firebase BoM (`34.4.0`) cần được kiểm tra lại khi build đầu tiên.
-- Chưa có màn hình Cài đặt, Giới thiệu và Hiệu năng riêng. Các tùy chọn này hiện là giá trị mặc định trong code.
+- **Chưa gọi Gemini thật từ môi trường phát triển.** Test provider chạy với server cục bộ; kết nối thật chỉ được kiểm tra khi có key hợp lệ (nút **Kiểm tra kết nối** trong app).
+- **Chưa test trên thiết bị thật.** Quyền chụp màn hình, OCR và overlay cần kiểm tra trên máy thật.
+- Màn Cài đặt chỉ có API key và tên model. Chưa có Giới thiệu và tùy chọn hiệu năng; các tùy chọn này hiện là giá trị mặc định trong code.
 - Lịch sử chỉ lưu trong bộ nhớ, mất khi đóng app.
 - Chưa gửi **ảnh** lên AI khi OCR không đủ (sơ đồ, hình vẽ). Hiện chỉ xử lý văn bản.
 - Chưa có chế độ demo. Khi thiếu cấu hình, app báo lỗi, không trả về đáp án giả.
