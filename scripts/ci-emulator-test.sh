@@ -9,6 +9,6 @@ status=$?
 
 if [ "$status" -ne 0 ]; then
   adb logcat -d -v time > app/build/ci-logs/logcat.txt
-  grep -E "knmusic|AndroidRuntime|FATAL|ANR" app/build/ci-logs/logcat.txt | tail -300 || true
+  grep -E "knmusic|AndroidRuntime|FATAL|ANR|GrantPermission|permissioncontroller|ActivityTaskManager" app/build/ci-logs/logcat.txt | tail -300 || true
 fi
 exit "$status"
