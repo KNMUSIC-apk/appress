@@ -86,14 +86,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            chmod +x ./gradlew
-            mkdir -p app/build/ci-logs
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace || {
-              adb logcat -d -v time > app/build/ci-logs/logcat.txt
-              grep -E "knmusic|AndroidRuntime|FATAL|ANR" app/build/ci-logs/logcat.txt | tail -300
-              exit 1
-            }
+          script: bash scripts/ci-emulator-test.sh
 
       - name: Upload instrumented test reports and logcat
         if: always()
