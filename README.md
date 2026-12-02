@@ -14,7 +14,7 @@
 - Cache theo khóa câu hỏi: câu đã giải không gọi AI lại.
 - AI trả về JSON `{"answer", "explanation", "confidence"}`. Nếu đề thiếu dữ kiện hoặc độ tin cậy thấp, app báo "chưa đủ thông tin" thay vì bịa đáp án.
 - Quét câu tiếp theo không cần bấm lại **Bắt đầu realtime**. Quyền chụp màn hình được giữ đến khi bạn bấm Dừng.
-- Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng. Trạng thái hiện lần lượt: Đang quét vùng, Đang đọc câu hỏi, AI đang suy nghĩ, Có đáp án.
+- Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng. Nhãn trạng thái hiện: Đang quét vùng, AI đang suy nghĩ, Sẵn sàng hoặc Tạm dừng. Đáp án hiện ngay trong bong bóng khi có.
 - Thông báo thường trực khi đang giám sát.
 
 ## Yêu cầu
