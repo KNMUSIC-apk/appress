@@ -46,6 +46,8 @@ class FloatingOverlayService : Service() {
     private lateinit var answerView: TextView
     private lateinit var explanationView: TextView
     private lateinit var pauseButton: TextView
+    private lateinit var pickButton: TextView
+    private lateinit var stopAutoButton: TextView
     private var lastStatus = MonitorStatus.IDLE
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -95,9 +97,10 @@ class FloatingOverlayService : Service() {
         if (!attached) return
         lastStatus = state.status
         // Ẩn bong bóng khi đang chụp để không lọt vào ảnh vùng câu hỏi.
-        root.visibility = if (state.capturing) View.INVISIBLE else View.VISIBLE
+        root.visibility = if (state.capturing || state.tapping) View.INVISIBLE else View.VISIBLE
         statusView.text = when {
             state.capturing -> "Đang quét vùng…"
+            state.tapping -> "Đang chạm đáp án…"
             state.solving -> "AI đang suy nghĩ…"
             state.status == MonitorStatus.RUNNING -> "Sẵn sàng"
             state.status == MonitorStatus.PAUSED -> "Tạm dừng"
@@ -107,6 +110,8 @@ class FloatingOverlayService : Service() {
         answerView.text = state.latestAnswer?.answer ?: if (state.solving) "…" else "—"
         explanationView.text = state.latestAnswer?.explanation ?: state.aiMessage
         pauseButton.text = if (state.status == MonitorStatus.PAUSED) "Tiếp tục" else "Tạm dừng"
+        state.pendingPick?.let { pickButton.text = "Chọn đáp án $it" }
+        pickButton.visibility = if (state.pendingPick != null) View.VISIBLE else View.GONE
         if (state.status == MonitorStatus.IDLE) stopSelf()
     }
 
@@ -154,6 +159,17 @@ class FloatingOverlayService : Service() {
                 topMargin = dp(12)
             },
         )
+        pickButton = primary("Chọn đáp án") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_CONFIRM_PICK) }
+        pickButton.visibility = View.GONE
+        panel.addView(
+            pickButton,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
+        // Dừng khẩn cấp: hủy đáp án đang chờ và tắt tự chọn. Luôn hiện để bấm được bất cứ lúc nào.
+        stopAutoButton = action("Dừng tự chọn") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_AUTO_STOP) }
+        panel.addView(stopAutoButton)
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

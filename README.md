@@ -16,6 +16,13 @@
 - Quét câu tiếp theo không cần bấm lại **Bắt đầu realtime**. Quyền chụp màn hình được giữ đến khi bạn bấm Dừng.
 - Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng. Nhãn trạng thái hiện: Đang quét vùng, AI đang suy nghĩ, Sẵn sàng hoặc Tạm dừng. Đáp án hiện ngay trong bong bóng khi có.
 - Thông báo thường trực khi đang giám sát.
+- **Tự chọn đáp án** (tùy chọn, mặc định tắt). Sau khi AI trả lời, app tìm dòng A–D tương ứng trên màn hình bằng toạ độ OCR rồi gửi một cú chạm. Ba chế độ:
+  - **Xác nhận**: hiện nút **Chọn đáp án X**, chỉ chạm khi bạn bấm.
+  - **Tự động**: chạm sau độ trễ (0–3 giây) nếu điểm tin cậy đạt ngưỡng (60/75/90%). Dưới ngưỡng thì chỉ hỏi lại.
+  - **Chỉ hiển thị**: không chạm.
+- Chỉ chạm khi khớp chắc chắn: đúng một dòng mang nhãn đó, và chữ trên dòng khớp lựa chọn đã nhận diện. Câu tự luận không bao giờ được chạm.
+- Nút **Dừng tự chọn** trong bong bóng hoặc màn Tự chọn: hủy đáp án đang chờ và tắt tự chọn.
+- Màn **Tự chọn đáp án** có nút **Kiểm tra tọa độ**: khoanh câu hỏi để xem vòng tròn đánh dấu vị trí đáp án. Không chạm vào màn hình.
 
 ## Yêu cầu
 
@@ -34,6 +41,8 @@ app/src/main/java/com/knmusic/appress/
 │   ├── AiClient.kt           # Timeout, retry có kiểm soát, một yêu cầu tại một thời điểm
 │   ├── QuestionHistory.kt    # Cache và lịch sử câu đã giải
 │   ├── RegionSelection.kt    # Tọa độ vùng chọn (0..1): vẽ, kéo, di chuyển, đổi cỡ
+│   ├── OptionMatcher.kt      # Đổi đáp án A–D thành điểm chạm; chấm điểm và từ chối khi mơ hồ
+│   ├── AutoSelectLog.kt      # Lịch sử tự chọn trong bộ nhớ
 │   └── MonitorState.kt       # Trạng thái dùng chung cho service, overlay, UI
 ├── ai/                       # Nhà cung cấp AI, chuỗi ưu tiên, trạng thái lỗi
 │   ├── ProviderChain.kt      # Thử theo thứ tự, lỗi/hết quota thì chuyển nhà cung cấp kế tiếp
@@ -42,13 +51,15 @@ app/src/main/java/com/knmusic/appress/
 │   ├── GeminiProvider.kt     # Gemini qua REST (generateContent)
 │   ├── ModelCatalog.kt       # Tải danh sách model thật từ API của nhà cung cấp
 │   └── ProviderHealth.kt     # Trạng thái lỗi, thời gian nghỉ, giới hạn còn lại
-├── settings/                 # ProviderSettingsStore (cài đặt) và SecretBox (mã hóa key)
+├── settings/                 # ProviderSettingsStore (cài đặt), SecretBox (mã hóa key), AutoSelectPrefs
+├── accessibility/            # AutoSelectAccessibilityService: chỉ gửi cú chạm (dispatchGesture)
 ├── capture/                  # MediaProjection, ImageReader, lớp phủ chọn vùng, ImageCropper, ML Kit OCR
-├── overlay/                  # Bong bóng nổi (WindowManager)
+├── overlay/                  # Bong bóng nổi (WindowManager), TargetMarker (kiểm tra tọa độ)
 └── ui/                       # Compose Material 3
     ├── MainActivity.kt       # Màn chính (dashboard) và điều hướng giữa các màn
     ├── Theme.kt              # Sáng/tối, màu nhấn, cỡ chữ, khung màn hình chung
     ├── Screens.kt            # Lịch sử, Hiệu năng, Giao diện
+    ├── AutoSelectScreen.kt   # Tự chọn đáp án: quyền, chế độ, ngưỡng, độ trễ, kiểm tra, lịch sử
     └── SettingsScreen.kt     # Nhà cung cấp AI và API key
 ```
 
@@ -96,7 +107,8 @@ GitHub Actions (`.github/workflows/android.yml`) chạy test, build APK debug v�
 
 - `SYSTEM_ALERT_WINDOW`: chỉ được cấp qua màn hình cài đặt của Android, app không tự bật.
 - Chụp màn hình: người dùng phải đồng ý mỗi phiên. Notification thường trực luôn hiện khi đang giám sát.
-- App không dùng `AccessibilityService` và không cố vượt FLAG_SECURE, DRM hay giới hạn chụp màn hình của Android.
+- `AccessibilityService` (tùy chọn): chỉ dùng để gửi cú chạm khi bạn đã bật tự chọn và cấp quyền trợ năng trong cài đặt Android. Dịch vụ khai báo `canRetrieveWindowContent=false`, nên không đọc nội dung cửa sổ. Ứng dụng không tự bật quyền này.
+- App không cố vượt FLAG_SECURE, DRM hay giới hạn chụp màn hình của Android.
 - Ảnh màn hình chỉ được chụp trong vùng đã khoanh và xử lý cục bộ. Chỉ **văn bản câu hỏi** được gửi lên AI.
 - API key do người dùng nhập và lưu trên máy. Đây là đánh đổi có chủ đích: không có key trong APK, nhưng key trên máy vẫn cần giữ kín. Nếu key bị lộ, hãy thu hồi key đó trong trang quản lý của nhà cung cấp và tạo key mới.
 
@@ -117,3 +129,8 @@ GitHub Actions (`.github/workflows/android.yml`) chạy test, build APK debug v�
 - Chưa đo hiệu năng thực tế trên Snapdragon 665.
 - Trên Android 10–13, callback `MediaProjection.onStop` không được dùng. Nếu người dùng thu hồi quyền, app có thể không dừng ngay cho đến khi bấm Dừng.
 - Lỗi mạng không tự thử lại. Bấm **Chọn vùng câu hỏi** lần nữa để quét lại.
+- **Tự chọn: cú chạm chỉ xác nhận cử chỉ đã được gửi đi.** App không biết app đích có nhận cú chạm hay không. Màn hình được bảo vệ hoặc app chặn chạm nhân tạo có thể bỏ qua cú chạm mà không báo lỗi.
+- **Tự chọn: có thể chạm nhầm nếu màn hình đổi trong lúc đếm ngược.** App chỉ kiểm tra lại kích thước màn hình, không quét lại nội dung trước khi chạm. Dùng chế độ Xác nhận nếu cần chắc chắn.
+- **Tự chọn: OCR phải đọc đúng dạng "B. nội dung".** Nếu OCR đọc thành "B nội dung" hoặc gộp nhiều lựa chọn trên một dòng, app bỏ qua và không chạm.
+- **Tự chọn: rủi ro chính sách.** Google Play hạn chế dùng AccessibilityService để tự động thao tác ngoài mục đích trợ năng, và nhiều bài thi trực tuyến cấm công cụ tự động. Bạn tự chịu trách nhiệm về cách dùng tính năng này.
+- Tự chọn chưa được kiểm thử trên thiết bị thật. Tọa độ và cú chạm cần kiểm tra bằng **Kiểm tra tọa độ** trước khi dùng.

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AI Solver</string>
+    <string name="auto_select_service_description">Cho phép AI Solver gửi một cú chạm tới đáp án bạn đã bật tự chọn. Ứng dụng không đọc nội dung màn hình qua dịch vụ này.</string>
 </resources>

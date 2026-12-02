@@ -15,6 +15,10 @@ data class MonitorUiState(
     val solving: Boolean = false,
     /** Đang chụp vùng đã chọn: bong bóng nổi ẩn để không lọt vào ảnh. */
     val capturing: Boolean = false,
+    /** Đang chạm vào màn hình: bong bóng nổi cũng ẩn để không chắn điểm chạm. */
+    val tapping: Boolean = false,
+    /** Nhãn đáp án đang chờ người dùng xác nhận (hoặc đang đếm ngược để tự chạm). */
+    val pendingPick: Char? = null,
     val aiMessage: String = "Chưa có yêu cầu AI",
     /** Số đo lần gần nhất, dùng cho màn Hiệu năng. Null khi chưa có số liệu. */
     val lastOcrMs: Long? = null,

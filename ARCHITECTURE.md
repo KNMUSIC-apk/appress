@@ -41,6 +41,21 @@
                                    │             │
                                    ▼             ▼
                     FloatingOverlayService     MainActivity (Compose)
+
+Nhánh tự chọn (chỉ khi người dùng bật, có quyền trợ năng, và không ở chế độ Chỉ hiển thị):
+
+  TextRecognizer: dòng OCR + khung bao ──> OptionMatcher.match(answer, lines, CaptureFrame)
+                                              │ đúng một dòng khớp nhãn và nội dung
+                                              ▼
+                              AutoSelectPolicy: điểm = độ tin cậy AI × độ khớp chữ
+                                              │ ASK (Xác nhận, hoặc Tự động dưới ngưỡng)
+                                              │ TAP (Tự động đạt ngưỡng, sau độ trễ)
+                                              ▼
+                              performPick: kiểm tra lại (bật, xoay màn hình, dịch vụ, lặp)
+                                              ▼
+                    AutoSelectAccessibilityService.tap ──> dispatchGesture ──> app đích
+                                              ▼
+                              AutoSelectLog (lịch sử, StateFlow)
 ```
 
 ## Phân lớp
@@ -60,6 +75,10 @@
 - **Ảnh không rời máy.** OCR chạy cục bộ; chỉ văn bản câu hỏi được gửi đi, và chỉ sau khi người dùng bấm Xác nhận.
 - **Quét mới hủy quét cũ.** Mỗi lần xác nhận vùng mới hủy `scanJob` đang chạy. Kết quả OCR hoặc AI của lần cũ bị bỏ qua nhờ `ensureActive()`. Lệnh HTTP đang chờ không bị cắt, nên kết quả cũ chỉ bị loại chứ không dừng ngay.
 - **Không bịa đáp án.** Parser từ chối đáp án ngoài A–D, đáp án rỗng, độ tin cậy dưới 0.5.
+- **Chỉ chạm khi khớp chắc chắn.** `OptionMatcher` yêu cầu đúng một dòng OCR mang nhãn đáp án và chữ khớp lựa chọn đã nhận diện (Jaccard ≥ 0.6). Điểm chạm là tâm dòng, đổi từ toạ độ ảnh cắt sang toạ độ màn hình theo `NormRect`.
+- **Tự chọn là lớp tách biệt, không ảnh hưởng đường hiển thị.** Đáp án luôn hiện trên overlay; nhánh tự chọn chỉ thêm một bước sau khi có đáp án. Tắt tính năng thì app hoạt động như trước.
+- **Quyền trợ năng chỉ để chạm.** `canRetrieveWindowContent=false`: dịch vụ không đọc cây giao diện, mọi nội dung vẫn đến từ ảnh chụp vùng đã chọn. Kết quả `dispatchGesture` chỉ cho biết cử chỉ đã được gửi; không suy ra app đích đã nhận.
+- **Dừng khẩn cấp tắt hẳn.** Nút Dừng đặt `enabled = false` trong cài đặt. `performPick` kiểm tra lại cờ này ngay trước khi chạm, nên cả đếm ngược đang chạy cũng bị hủy.
 - **Lỗi được phân loại.** `TIMEOUT`, `OFFLINE`, `NOT_CONFIGURED`, `UNKNOWN`. Chỉ `TIMEOUT` và `OFFLINE` được thử lại; `NOT_CONFIGURED` và lỗi dịch vụ thì không.
 - **Không có DI framework.** `AppContainer` là đủ cho app nhỏ này.
 - **API key do người dùng nhập, không đóng gói.** Mỗi nhà cung cấp có key riêng, được mã hóa AES-GCM bằng khóa trong Android Keystore (`SecretBox`) và lưu trong SharedPreferences của app. Provider đọc key và model mỗi lần gọi nên thay đổi có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
