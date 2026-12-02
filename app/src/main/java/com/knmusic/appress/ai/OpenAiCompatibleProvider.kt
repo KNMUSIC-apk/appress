@@ -14,7 +14,7 @@ class OpenAiCompatibleProvider(
     private val apiKey: () -> String?,
     private val model: () -> String,
     private val baseUrl: String = id.baseUrl,
-    private val readTimeoutMs: Int = 15_000,
+    private val readTimeoutMs: Int = 6_000,
     private val onLimit: (String?) -> Unit = {},
 ) : AiProvider {
     override val name = id.label

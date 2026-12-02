@@ -17,7 +17,8 @@ internal fun httpCall(
     val conn = URL(url).openConnection() as HttpURLConnection
     try {
         conn.requestMethod = method
-        conn.connectTimeout = 10_000
+        // shortcut: timeout cố định cho mọi nhà cung cấp, đủ ngắn để chuyển sang nhà cung cấp kế tiếp kịp thời; nâng nếu model chậm bị cắt sớm
+        conn.connectTimeout = 4_000
         conn.readTimeout = readTimeoutMs
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         if (body != null) {

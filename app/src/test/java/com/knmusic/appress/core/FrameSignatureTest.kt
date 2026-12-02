@@ -20,6 +20,21 @@ class FrameSignatureTest {
     }
 
     @Test
+    fun smallTextChangeIsDetected() {
+        // Khoảng 2% số ô đổi từ tối sang sáng: tương đương một đoạn chữ mới.
+        val a = IntArray(FrameSignature.GRID * FrameSignature.GRID) { 0 }
+        val b = a.copyOf().also { for (i in 0 until 20) it[i] = 255 }
+        assertTrue(FrameSignature.isSignificantChange(a, b))
+    }
+
+    @Test
+    fun faintNoiseIsIgnored() {
+        val a = IntArray(FrameSignature.GRID * FrameSignature.GRID) { 100 }
+        val b = IntArray(a.size) { if (it % 2 == 0) 101 else 100 }
+        assertFalse(FrameSignature.isSignificantChange(a, b))
+    }
+
+    @Test
     fun firstFrameAlwaysCounts() {
         assertTrue(FrameSignature.isSignificantChange(null, IntArray(4)))
     }

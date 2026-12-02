@@ -19,11 +19,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.knmusic.appress.AppContainer
+import com.knmusic.appress.core.CaptureCadence
+import com.knmusic.appress.core.DetectedQuestion
 import com.knmusic.appress.core.MonitorState
 import com.knmusic.appress.core.MonitorStatus
 import com.knmusic.appress.core.SolveResult
@@ -36,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -54,8 +58,9 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var loop: Job? = null
     private var paused = false
-    private var quietFrames = FAST_FRAMES_AFTER_CHANGE
+    private var cadence = CaptureCadence()
     private var lastQuestionKey: String? = null
+    private var solveJob: Job? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -111,7 +116,7 @@ class ScreenCaptureService : Service() {
             reader = imageReader
             display = virtual
             paused = false
-            quietFrames = FAST_FRAMES_AFTER_CHANGE
+            cadence = CaptureCadence()
             lastQuestionKey = null
             MonitorState.update {
                 it.copy(
@@ -135,41 +140,39 @@ class ScreenCaptureService : Service() {
     private suspend fun runLoop() {
         while (currentCoroutineContext().isActive) {
             if (!paused) {
-                val changed = try {
+                try {
                     captureOnce()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Bỏ qua một khung hình lỗi", e)
-                    false
                 }
-                quietFrames = if (changed) 0 else quietFrames + 1
             }
-            // Mặc định khoảng 1 FPS; tăng lên 2 FPS ngay sau khi màn hình thay đổi.
-            delay(if (quietFrames < FAST_FRAMES_AFTER_CHANGE) FAST_INTERVAL_MS else SLOW_INTERVAL_MS)
+            delay(cadence.delayMs(SystemClock.elapsedRealtime()))
         }
     }
 
-    /** Trả về true nếu màn hình đã thay đổi đáng kể. */
-    private suspend fun captureOnce(): Boolean {
-        val image = reader?.acquireLatestImage() ?: return false
+    /** Chụp một khung; nếu màn hình đổi thì OCR và chuyển văn bản cho việc nhận diện câu hỏi. */
+    private suspend fun captureOnce() {
+        val image = reader?.acquireLatestImage() ?: return
+        val now = SystemClock.elapsedRealtime()
         val frame = try {
             frames.process(image)
         } finally {
             image.close()
         }
-        if (!frame.changed) return false
-        val bitmap = frame.bitmap ?: return true
+        if (!frame.changed) return
+        cadence.onChange(now)
+        val bitmap = frame.bitmap ?: return
         val text = try {
             ocr.recognize(bitmap)
         } finally {
             bitmap.recycle()
         }
-        handleText(text)
-        return true
+        handleText(text, detectedAt = now)
     }
 
-    private suspend fun handleText(text: String) {
+    private fun handleText(text: String, detectedAt: Long) {
         val question = AppContainer.detector.detect(text) ?: return
         if (!AppContainer.providers.hasUsable()) {
             // Không đánh dấu câu này là đã xử lý, để sau khi bật nhà cung cấp vẫn được giải.
@@ -180,19 +183,31 @@ class ScreenCaptureService : Service() {
         }
         if (question.fingerprint == lastQuestionKey) return
         lastQuestionKey = question.fingerprint
-        MonitorState.update { it.copy(latestQuestion = question.stem) }
+        // Câu mới thay câu cũ: hủy lời giải đang chờ để đáp án cũ không ghi đè câu mới.
+        solveJob?.cancel()
+        solveJob = null
+        MonitorState.update { it.copy(latestQuestion = question.stem, latestAnswer = null, solving = false) }
 
         AppContainer.history.find(question.fingerprint)?.let { cached ->
-            MonitorState.update { it.copy(latestAnswer = cached, solving = false, aiMessage = "Lấy từ bộ nhớ đệm") }
+            MonitorState.update { it.copy(latestAnswer = cached, aiMessage = "Lấy từ bộ nhớ đệm") }
             return
         }
+        solveJob = scope.launch { solve(question, detectedAt) }
+    }
 
+    private suspend fun solve(question: DetectedQuestion, detectedAt: Long) {
+        // Chờ chữ ổn định: câu đang hiện dần sẽ bị hủy bởi bản OCR sau, trước khi tốn một lượt AI.
+        delay(SETTLE_MS)
         MonitorState.update { it.copy(solving = true) }
-        when (val result = AppContainer.ai.solve(question)) {
+        val result = AppContainer.ai.solve(question)
+        currentCoroutineContext().ensureActive()
+        when (result) {
             is SolveResult.Solved -> {
                 AppContainer.history.remember(question, result.answer)
+                val elapsed = SystemClock.elapsedRealtime() - detectedAt
+                Log.i(TAG, "Đã trả lời sau $elapsed ms")
                 MonitorState.update {
-                    it.copy(latestAnswer = result.answer, solving = false, aiMessage = "AI đã trả lời")
+                    it.copy(latestAnswer = result.answer, solving = false, aiMessage = "AI đã trả lời sau $elapsed ms")
                 }
             }
             is SolveResult.Unclear -> MonitorState.update {
@@ -201,7 +216,6 @@ class ScreenCaptureService : Service() {
             is SolveResult.Failed -> MonitorState.update {
                 it.copy(solving = false, aiMessage = result.message)
             }
-            SolveResult.Busy -> MonitorState.update { it.copy(solving = false) }
         }
     }
 
@@ -229,6 +243,8 @@ class ScreenCaptureService : Service() {
     private fun releaseCapture() {
         loop?.cancel()
         loop = null
+        solveJob?.cancel()
+        solveJob = null
         display?.release()
         display = null
         reader?.close()
@@ -290,9 +306,7 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "monitoring"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "ScreenCapture"
-        private const val FAST_INTERVAL_MS = 500L
-        private const val SLOW_INTERVAL_MS = 1_000L
-        private const val FAST_FRAMES_AFTER_CHANGE = 3
+        private const val SETTLE_MS = 400L
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, ScreenCaptureService::class.java)

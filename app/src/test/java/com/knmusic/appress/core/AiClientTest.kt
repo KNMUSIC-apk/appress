@@ -1,11 +1,12 @@
 package com.knmusic.appress.core
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
 
@@ -92,14 +93,16 @@ class AiClientTest {
     }
 
     @Test
-    fun secondRequestWhileBusyIsRejected() = runBlocking {
-        val release = CompletableDeferred<Unit>()
-        val p = ScriptedProvider { release.await(); """{"answer": "A", "confidence": 0.9}""" }
-        val c = client(p)
-        val first = async { c.solve(question) }
+    fun cancelledRequestThrowsInsteadOfReportingFailure() = runBlocking {
+        val p = ScriptedProvider { delay(10_000); "" }
+        val job = async { client(p, timeoutMs = 20_000).solve(question) }
         delay(20)
-        assertTrue(c.solve(question) is SolveResult.Busy)
-        release.complete(Unit)
-        assertTrue(first.await() is SolveResult.Solved)
+        job.cancel()
+        try {
+            job.await()
+            fail("Hủy phải ném CancellationException")
+        } catch (e: CancellationException) {
+            // Đúng: câu hỏi bị thay thế, không phải lỗi AI.
+        }
     }
 }

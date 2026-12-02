@@ -3,7 +3,6 @@ package com.knmusic.appress.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
 
@@ -26,7 +25,6 @@ sealed interface SolveResult {
     data class Solved(val answer: Answer) : SolveResult
     data class Unclear(val message: String) : SolveResult
     data class Failed(val kind: FailureKind, val message: String) : SolveResult
-    data object Busy : SolveResult
 }
 
 object PromptBuilder {
@@ -37,7 +35,7 @@ Trả về DUY NHẤT một JSON hợp lệ, không markdown, theo mẫu:
 Quy tắc:
 - Câu trắc nghiệm: answer là chữ cái đáp án (A, B, C hoặc D).
 - Nếu câu hỏi thiếu dữ kiện, không rõ hoặc bị cắt xén: answer = "" và confidence = 0.
-- Không bịa đáp án. explanation tối đa 2 câu, cùng ngôn ngữ với câu hỏi.
+- Không bịa đáp án. explanation tối đa 1 câu ngắn, cùng ngôn ngữ với câu hỏi.
 
 Câu hỏi:
 """
@@ -46,7 +44,8 @@ Câu hỏi:
 }
 
 /**
- * Gọi AI có timeout, thử lại có kiểm soát và chỉ cho một yêu cầu chạy tại một thời điểm.
+ * Gọi AI có timeout và thử lại có kiểm soát. Không xếp hàng: service hủy lời giải cũ
+ * khi câu hỏi đổi, nên câu mới luôn được gửi ngay.
  */
 class AiClient(
     private val provider: AiProvider,
@@ -54,16 +53,7 @@ class AiClient(
     private val maxAttempts: Int = 2,
     private val retryDelayMs: Long = 1_500,
 ) {
-    private val gate = Mutex()
-
-    suspend fun solve(question: DetectedQuestion): SolveResult {
-        if (!gate.tryLock()) return SolveResult.Busy
-        return try {
-            attempt(question)
-        } finally {
-            gate.unlock()
-        }
-    }
+    suspend fun solve(question: DetectedQuestion): SolveResult = attempt(question)
 
     private suspend fun attempt(question: DetectedQuestion): SolveResult {
         var lastFailure: SolveResult.Failed? = null

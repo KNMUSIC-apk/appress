@@ -2,11 +2,12 @@
 
 Ứng dụng Android (Kotlin, Jetpack Compose, Material 3) theo dõi màn hình, tự nhận diện câu hỏi (tiếng Việt và tiếng Anh), gửi nội dung cho một trong các nhà cung cấp AI (Groq, OpenRouter, OpenAI, Mistral, Gemini) và hiển thị đáp án trong một bong bóng nổi trên ứng dụng khác.
 
-> **Trạng thái:** mã nguồn đã đầy đủ các thành phần chính, nhưng **chưa được build APK và chưa chạy trên thiết bị** trong môi trường phát triển. Xem mục [Giới hạn đã biết](#giới-hạn-đã-biết). Các test logic thuần Kotlin đã chạy và pass (37/37).
+> **Trạng thái:** mã nguồn đã đầy đủ các thành phần chính, nhưng **chưa được build APK và chưa chạy trên thiết bị** trong môi trường phát triển. Xem mục [Giới hạn đã biết](#giới-hạn-đã-biết). Các test logic thuần Kotlin chạy trên JVM trong GitHub Actions.
 
 ## Tính năng
 
-- Chụp màn hình qua `MediaProjection`, khoảng 1 khung/giây, tăng lên 2 khung/giây khi màn hình thay đổi.
+- Chụp màn hình qua `MediaProjection`: khoảng 2 khung/giây khi màn hình yên, tăng lên 4 khung/giây trong 2 giây sau khi màn hình đổi.
+- Câu hỏi mới thay câu cũ ngay: lời giải đang chờ bị hủy, không xếp hàng.
 - So sánh khung hình để bỏ qua OCR khi màn hình không đổi.
 - OCR cục bộ bằng ML Kit; không gửi ảnh màn hình lên mạng.
 - Nhận diện câu hỏi và đáp án A–D; bỏ qua giao diện thông thường như "Tìm kiếm", "Cài đặt".
@@ -96,6 +97,8 @@ GitHub Actions (`.github/workflows/android.yml`) chạy test, build APK debug v�
 
 - **Chưa gọi API thật của nhà cung cấp từ môi trường phát triển.** Unit test chạy với server cục bộ (MockWebServer). Kết nối thật chỉ kiểm tra được khi có key hợp lệ, qua nút **Kiểm tra kết nối** trong app.
 - **Tên model mặc định có thể đã cũ.** Nhà cung cấp thường đổi và thu hồi model. Dùng **Tải danh sách model** để chọn model đang có.
+- **Độ trễ chưa đo trên máy thật.** Mục tiêu là 5–10 giây từ lúc câu hỏi hiện ra đến khi có đáp án. Dòng trạng thái hiện số ms thực tế để bạn đo. Thời gian phụ thuộc OCR trên máy và tốc độ nhà cung cấp; khi nhà cung cấp đầu chậm hơn 6 giây, app chuyển sang nhà cung cấp kế tiếp.
+- **Thay đổi rất nhỏ có thể bị bỏ sót.** Một ký tự đổi trong vùng nhỏ có thể dưới ngưỡng so sánh khung hình. Khi màn hình đổi tiếp theo, app sẽ thấy thay đổi tích lũy.
 - **Chưa test trên thiết bị thật.** Quyền chụp màn hình, OCR, overlay và Keystore cần kiểm tra trên máy thật.
 - Chưa có màn Giới thiệu và tùy chọn hiệu năng; các tùy chọn này hiện là giá trị mặc định trong code.
 - Lịch sử chỉ lưu trong bộ nhớ, mất khi đóng app.

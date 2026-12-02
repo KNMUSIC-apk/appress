@@ -13,7 +13,7 @@ class GeminiProvider(
     private val apiKey: () -> String?,
     private val model: () -> String,
     private val baseUrl: String = DEFAULT_BASE_URL,
-    private val readTimeoutMs: Int = 15_000,
+    private val readTimeoutMs: Int = 6_000,
     private val onLimit: (String?) -> Unit = {},
 ) : AiProvider {
     override val name = "Gemini"

@@ -19,11 +19,11 @@ object AppContainer {
         private set
 
     /**
-     * Thời gian chờ cho cả chuỗi (có thể thử vài nhà cung cấp). Không thử lại cả chuỗi vì
-     * chuỗi đã tự chuyển sang nhà cung cấp kế tiếp.
+     * Mỗi nhà cung cấp tối đa khoảng 10 giây (4 giây kết nối, 6 giây chờ đọc). Chuỗi đã tự chuyển
+     * sang nhà cung cấp kế tiếp nên không thử lại cả chuỗi; 20 giây là chốt an toàn cho cả lượt.
      */
     val ai: AiClient by lazy {
-        AiClient(ProviderChain({ providers.activeEntries() }, health), timeoutMs = 45_000, maxAttempts = 1)
+        AiClient(ProviderChain({ providers.activeEntries() }, health), timeoutMs = 20_000, maxAttempts = 1)
     }
 
     fun init(context: Context) {
