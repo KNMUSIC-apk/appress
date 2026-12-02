@@ -94,9 +94,12 @@ class FloatingOverlayService : Service() {
     private fun render(state: com.knmusic.appress.core.MonitorUiState) {
         if (!attached) return
         lastStatus = state.status
+        // Ẩn bong bóng khi đang chụp để không lọt vào ảnh vùng câu hỏi.
+        root.visibility = if (state.capturing) View.INVISIBLE else View.VISIBLE
         statusView.text = when {
-            state.solving -> "Đang giải…"
-            state.status == MonitorStatus.RUNNING -> "Đang giám sát"
+            state.capturing -> "Đang quét vùng…"
+            state.solving -> "AI đang suy nghĩ…"
+            state.status == MonitorStatus.RUNNING -> "Sẵn sàng"
             state.status == MonitorStatus.PAUSED -> "Tạm dừng"
             else -> "Đã dừng"
         }
@@ -145,6 +148,12 @@ class FloatingOverlayService : Service() {
         panel.addView(questionView)
         panel.addView(answerView)
         panel.addView(explanationView)
+        panel.addView(
+            primary("Chọn vùng câu hỏi") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_SCAN) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            },
+        )
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -167,6 +176,20 @@ class FloatingOverlayService : Service() {
         textSize = size
         setTextColor(color)
         if (bold) setTypeface(null, Typeface.BOLD)
+    }
+
+    private fun primary(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        gravity = Gravity.CENTER
+        textSize = 15f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(COLOR_BUBBLE_TEXT)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(COLOR_ACCENT)
+        }
+        setOnClickListener { onClick() }
     }
 
     private fun action(text: String, onClick: () -> Unit): TextView = TextView(this).apply {

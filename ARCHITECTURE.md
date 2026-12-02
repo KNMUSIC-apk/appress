@@ -4,23 +4,27 @@
 
 ```
 [MainActivity] --(consent MediaProjection)--> [ScreenCaptureService]
-                                                   │ mỗi 250 ms (500 ms khi yên)
+                                                   │ bong bóng → "Chọn vùng câu hỏi" (ACTION_SCAN)
                                                    ▼
-                              ImageReader (RGBA, 1/2 độ phân giải)
+                              RegionSelectionOverlay (WindowManager, trong suốt)
+                              RegionSelectionController: vẽ, kéo, đổi cỡ → NormRect (0..1)
+                                                   │ Xác nhận (hủy scan cũ nếu đang chạy)
+                                                   ▼
+                              ImageReader (RGBA, 1/2 độ phân giải) → acquireLatestImage
                                                    │
                                                    ▼
-                    FrameProcessor: chữ ký 32×32 độ sáng ── không đổi ──> bỏ qua
-                                                   │ đổi đáng kể
+                              ImageCropper: chỉ đọc pixel trong NormRect → Bitmap
+                                                   │
                                                    ▼
                     TextRecognizer (ML Kit, cục bộ) → văn bản
                                                    │
                                                    ▼
-                    QuestionDetector → DetectedQuestion (hoặc bỏ qua)
+                    QuestionDetector → DetectedQuestion (hoặc toàn bộ chữ trong vùng)
                                                    │
                          ┌─────── đã có trong cache? ───────┐
                          │ có                               │ chưa
                          ▼                                  ▼
-                  QuestionHistory.find          AiClient.solve (câu mới hủy lời giải cũ)
+                  QuestionHistory.find          AiClient.solve
                          │                                  │ timeout, phân loại lỗi
                          │                                  ▼
                          │                      ProviderChain (AiProvider): thử theo thứ tự ưu tiên,
@@ -43,8 +47,8 @@
 
 | Lớp | Thư mục | Phụ thuộc Android | Ghi chú |
 |---|---|---|---|
-| Logic nghiệp vụ | `core/` | Không | Có unit test; chạy trên JVM |
-| Hệ thống & phần cứng | `capture/`, `overlay/` | Có | Service, MediaProjection, WindowManager |
+| Logic nghiệp vụ | `core/` | Không | Có unit test; chạy trên JVM. Gồm `RegionSelectionController` |
+| Hệ thống & phần cứng | `capture/`, `overlay/` | Có | Service, MediaProjection, WindowManager, `ImageCropper`, `RegionSelectionOverlay` |
 | Nhà cung cấp AI | `ai/` | Không (`HttpURLConnection`) | `ProviderChain` gom nhiều `AiProvider`; `ProviderHealth` giữ trạng thái lỗi |
 | Cài đặt | `settings/` | Android Keystore | `ProviderSettingsStore`: key mã hóa AES-GCM (`SecretBox`); model, bật/tắt, thứ tự lưu thường |
 | Giao diện | `ui/` | Compose | Chỉ đọc `MonitorState` và `ProviderHealth`; gọi `ProviderManager`; màn Cài đặt trong `SettingsScreen.kt` |
@@ -52,9 +56,9 @@
 
 ## Quyết định quan trọng
 
-- **Chữ ký khung hình trước OCR.** So sánh lưới 32×32 điểm sáng rẻ hơn OCR nhiều lần, nên OCR chỉ chạy khi màn hình đổi.
-- **Ảnh không rời máy.** OCR chạy cục bộ; chỉ văn bản câu hỏi được gửi đi.
-- **Câu mới luôn thắng.** Khi câu hỏi đổi, service hủy lời giải đang chờ thay vì bỏ câu mới. Lời giải chỉ được gửi sau 400 ms chữ ổn định, nên câu đang hiện dần không tốn lượt AI. Đáp án cũ không ghi đè câu mới vì `ensureActive()` chặn cập nhật sau khi hủy.
+- **Chỉ xử lý vùng đã chọn.** Không quét toàn màn hình. Vùng được lưu dạng tỷ lệ 0..1 nên không đổi khi độ phân giải hoặc xoay màn hình thay đổi.
+- **Ảnh không rời máy.** OCR chạy cục bộ; chỉ văn bản câu hỏi được gửi đi, và chỉ sau khi người dùng bấm Xác nhận.
+- **Quét mới hủy quét cũ.** Mỗi lần xác nhận vùng mới hủy `scanJob` đang chạy. Kết quả OCR hoặc AI của lần cũ bị bỏ qua nhờ `ensureActive()`. Lệnh HTTP đang chờ không bị cắt, nên kết quả cũ chỉ bị loại chứ không dừng ngay.
 - **Không bịa đáp án.** Parser từ chối đáp án ngoài A–D, đáp án rỗng, độ tin cậy dưới 0.5.
 - **Lỗi được phân loại.** `TIMEOUT`, `OFFLINE`, `NOT_CONFIGURED`, `UNKNOWN`. Chỉ `TIMEOUT` và `OFFLINE` được thử lại; `NOT_CONFIGURED` và lỗi dịch vụ thì không.
 - **Không có DI framework.** `AppContainer` là đủ cho app nhỏ này.
@@ -67,6 +71,7 @@
 
 ## Vòng đời tài nguyên
 
-- `ScreenCaptureService.releaseCapture()` đóng `VirtualDisplay`, `ImageReader`, `MediaProjection` và hủy coroutine. Được gọi khi dừng và khi `onDestroy`.
-- Mỗi `Image` được `close()` trong `finally`. Mỗi `Bitmap` OCR được `recycle()` trong `finally`.
-- `FloatingOverlayService` tự dừng khi trạng thái chuyển về `IDLE` và gỡ view khỏi `WindowManager`.
+- `ScreenCaptureService.releaseCapture()` đóng lớp phủ chọn vùng, hủy `scanJob`, rồi đóng `VirtualDisplay`, `ImageReader`, `MediaProjection`. Được gọi khi dừng và khi `onDestroy`.
+- `syncCaptureSize()` tạo lại `ImageReader` và gọi `VirtualDisplay.resize` khi kích thước đổi (xoay màn hình). Reader cũ được đóng.
+- Mỗi `Image` được `close()` trong `finally`. Mỗi `Bitmap` cắt và OCR được `recycle()` trong `finally`.
+- `FloatingOverlayService` tự dừng khi trạng thái chuyển về `IDLE` và gỡ view khỏi `WindowManager`. Bong bóng được ẩn khi `MonitorUiState.capturing` là true để không lọt vào ảnh chụp.

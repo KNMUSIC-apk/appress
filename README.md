@@ -1,19 +1,20 @@
 # AI Solver — Trợ lý giải câu hỏi trên màn hình
 
-Ứng dụng Android (Kotlin, Jetpack Compose, Material 3) theo dõi màn hình, tự nhận diện câu hỏi (tiếng Việt và tiếng Anh), gửi nội dung cho một trong các nhà cung cấp AI (Groq, OpenRouter, OpenAI, Mistral, Gemini) và hiển thị đáp án trong một bong bóng nổi trên ứng dụng khác.
+Ứng dụng Android (Kotlin, Jetpack Compose, Material 3). Bạn khoanh vùng câu hỏi trên màn hình, app đọc chữ trong vùng đó bằng OCR cục bộ, gửi nội dung cho một trong các nhà cung cấp AI (Groq, OpenRouter, OpenAI, Mistral, Gemini) và hiển thị đáp án trong một bong bóng nổi trên ứng dụng khác.
 
 > **Trạng thái:** mã nguồn đã đầy đủ các thành phần chính, nhưng **chưa được build APK và chưa chạy trên thiết bị** trong môi trường phát triển. Xem mục [Giới hạn đã biết](#giới-hạn-đã-biết). Các test logic thuần Kotlin chạy trên JVM trong GitHub Actions.
 
 ## Tính năng
 
-- Chụp màn hình qua `MediaProjection`: khoảng 2 khung/giây khi màn hình yên, tăng lên 4 khung/giây trong 2 giây sau khi màn hình đổi.
-- Câu hỏi mới thay câu cũ ngay: lời giải đang chờ bị hủy, không xếp hàng.
-- So sánh khung hình để bỏ qua OCR khi màn hình không đổi.
+- Nút **Chọn vùng câu hỏi** trong bong bóng nổi mở lớp phủ trong suốt. Kéo để khoanh vùng, kéo cạnh hoặc góc để chỉnh, kéo bên trong để di chuyển. Có **Hủy**, **Chọn lại** và **Xác nhận**.
+- Chỉ vùng đã khoanh được chụp và cắt. App không phân tích toàn màn hình và không gửi ảnh chụp lên AI.
+- AI chỉ được gọi sau khi bạn bấm **Xác nhận**.
 - OCR cục bộ bằng ML Kit; không gửi ảnh màn hình lên mạng.
-- Nhận diện câu hỏi và đáp án A–D; bỏ qua giao diện thông thường như "Tìm kiếm", "Cài đặt".
+- Nhận diện câu hỏi và đáp án A–D trong vùng đã chọn. Nếu không nhận diện được cấu trúc câu hỏi, app gửi toàn bộ chữ trong vùng.
 - Cache theo khóa câu hỏi: câu đã giải không gọi AI lại.
 - AI trả về JSON `{"answer", "explanation", "confidence"}`. Nếu đề thiếu dữ kiện hoặc độ tin cậy thấp, app báo "chưa đủ thông tin" thay vì bịa đáp án.
-- Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng.
+- Quét câu tiếp theo không cần bấm lại **Bắt đầu realtime**. Quyền chụp màn hình được giữ đến khi bạn bấm Dừng.
+- Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng. Trạng thái hiện lần lượt: Đang quét vùng, Đang đọc câu hỏi, AI đang suy nghĩ, Có đáp án.
 - Thông báo thường trực khi đang giám sát.
 
 ## Yêu cầu
@@ -32,7 +33,7 @@ app/src/main/java/com/knmusic/appress/
 │   ├── AnswerParser.kt       # Đọc và kiểm tra JSON từ AI
 │   ├── AiClient.kt           # Timeout, retry có kiểm soát, một yêu cầu tại một thời điểm
 │   ├── QuestionHistory.kt    # Cache và lịch sử câu đã giải
-│   ├── FrameSignature.kt     # So sánh khung hình rẻ, trước khi OCR
+│   ├── RegionSelection.kt    # Tọa độ vùng chọn (0..1): vẽ, kéo, di chuyển, đổi cỡ
 │   └── MonitorState.kt       # Trạng thái dùng chung cho service, overlay, UI
 ├── ai/                       # Nhà cung cấp AI, chuỗi ưu tiên, trạng thái lỗi
 │   ├── ProviderChain.kt      # Thử theo thứ tự, lỗi/hết quota thì chuyển nhà cung cấp kế tiếp
@@ -42,12 +43,12 @@ app/src/main/java/com/knmusic/appress/
 │   ├── ModelCatalog.kt       # Tải danh sách model thật từ API của nhà cung cấp
 │   └── ProviderHealth.kt     # Trạng thái lỗi, thời gian nghỉ, giới hạn còn lại
 ├── settings/                 # ProviderSettingsStore (cài đặt) và SecretBox (mã hóa key)
-├── capture/                  # MediaProjection, ImageReader, ML Kit OCR
+├── capture/                  # MediaProjection, ImageReader, lớp phủ chọn vùng, ImageCropper, ML Kit OCR
 ├── overlay/                  # Bong bóng nổi (WindowManager)
 └── ui/                       # Compose Material 3
     ├── MainActivity.kt       # Màn chính (dashboard) và điều hướng giữa các màn
     ├── Theme.kt              # Sáng/tối, màu nhấn, cỡ chữ, khung màn hình chung
-    ├── Screens.kt            # Lịch sử, Hiệu năng, Giao diện, Tự động trả lời
+    ├── Screens.kt            # Lịch sử, Hiệu năng, Giao diện
     └── SettingsScreen.kt     # Nhà cung cấp AI và API key
 ```
 
@@ -78,7 +79,9 @@ Cách lưu key:
 1. Mở app, cấu hình ít nhất một nhà cung cấp (xem trên), rồi bấm **Bắt đầu realtime**.
 2. Chấp nhận quyền chụp màn hình của Android. Mỗi lần bắt đầu đều cần cấp lại quyền.
 3. Nếu chưa có quyền hiển thị trên ứng dụng khác, bấm **Cấp quyền** trong thẻ thông báo và bật quyền cho AI Solver.
-4. Mở ứng dụng có câu hỏi. Đáp án hiện trong bong bóng nổi.
+4. Mở ứng dụng có câu hỏi. Chạm bong bóng **AI**, rồi bấm **Chọn vùng câu hỏi**.
+5. Kéo để khoanh vùng câu hỏi. Chỉnh khung bằng các góc và cạnh nếu cần, rồi bấm **Xác nhận**. Bấm **Chọn lại** để vẽ lại, hoặc **Hủy** để thoát.
+6. Đáp án hiện trong bong bóng. Muốn hỏi câu khác, lặp lại bước 4–5.
 
 ## Build và test
 
@@ -94,21 +97,23 @@ GitHub Actions (`.github/workflows/android.yml`) chạy test, build APK debug v�
 - `SYSTEM_ALERT_WINDOW`: chỉ được cấp qua màn hình cài đặt của Android, app không tự bật.
 - Chụp màn hình: người dùng phải đồng ý mỗi phiên. Notification thường trực luôn hiện khi đang giám sát.
 - App không dùng `AccessibilityService` và không cố vượt FLAG_SECURE, DRM hay giới hạn chụp màn hình của Android.
-- Ảnh màn hình chỉ được xử lý cục bộ. Chỉ **văn bản câu hỏi** được gửi lên AI.
+- Ảnh màn hình chỉ được chụp trong vùng đã khoanh và xử lý cục bộ. Chỉ **văn bản câu hỏi** được gửi lên AI.
 - API key do người dùng nhập và lưu trên máy. Đây là đánh đổi có chủ đích: không có key trong APK, nhưng key trên máy vẫn cần giữ kín. Nếu key bị lộ, hãy thu hồi key đó trong trang quản lý của nhà cung cấp và tạo key mới.
 
 ## Giới hạn đã biết
 
 - **Chưa gọi API thật của nhà cung cấp từ môi trường phát triển.** Unit test chạy với server cục bộ (MockWebServer). Kết nối thật chỉ kiểm tra được khi có key hợp lệ, qua nút **Kiểm tra kết nối** trong app.
 - **Tên model mặc định có thể đã cũ.** Nhà cung cấp thường đổi và thu hồi model. Dùng **Tải danh sách model** để chọn model đang có.
-- **Độ trễ chưa đo trên máy thật.** Mục tiêu là 5–10 giây từ lúc câu hỏi hiện ra đến khi có đáp án. Dòng trạng thái hiện số ms thực tế để bạn đo. Thời gian phụ thuộc OCR trên máy và tốc độ nhà cung cấp; khi nhà cung cấp đầu chậm hơn 6 giây, app chuyển sang nhà cung cấp kế tiếp.
-- **Thay đổi rất nhỏ có thể bị bỏ sót.** Một ký tự đổi trong vùng nhỏ có thể dưới ngưỡng so sánh khung hình. Khi màn hình đổi tiếp theo, app sẽ thấy thay đổi tích lũy.
+- **Độ trễ chưa đo trên máy thật.** Mục tiêu là vài giây từ lúc xác nhận vùng đến khi có đáp án. Màn **Hiệu năng** hiện số ms của OCR, AI và tổng để bạn đo. Thời gian phụ thuộc OCR trên máy và tốc độ nhà cung cấp; khi nhà cung cấp đầu chậm hơn 6 giây, app chuyển sang nhà cung cấp kế tiếp.
+- **Vùng chọn quá rộng có thể lẫn nội dung khác.** OCR đọc mọi chữ trong vùng. Nếu không nhận diện được câu hỏi, app gửi toàn bộ chữ đó làm câu hỏi.
+- **Nút Chọn vùng nằm trong panel của bong bóng.** Phải mở bong bóng trước. Chưa có nút nổi riêng luôn hiện.
+- **Xoay màn hình khi đang chọn vùng.** Kích thước chụp được cập nhật khi bắt đầu quét lần sau, không cập nhật trực tiếp trên lớp phủ.
+- **Có thể lấy khung hình cũ.** Bong bóng và lớp phủ bị ẩn trước khi chụp, app đợi 200 ms rồi lấy khung. Nếu màn hình chưa vẽ lại kịp, khung có thể còn nội dung cũ.
 - **Chưa test trên thiết bị thật.** Quyền chụp màn hình, OCR, overlay và Keystore cần kiểm tra trên máy thật.
 - Chưa có màn Giới thiệu và tùy chọn hiệu năng; các tùy chọn này hiện là giá trị mặc định trong code.
 - Lịch sử chỉ lưu trong bộ nhớ, mất khi đóng app.
 - Chưa gửi **ảnh** lên AI khi OCR không đủ (sơ đồ, hình vẽ). Hiện chỉ xử lý văn bản.
 - Chưa có chế độ demo. Khi thiếu cấu hình, app báo lỗi, không trả về đáp án giả.
-- Chưa đo hiệu năng thực tế trên Snapdragon 665. Chưa có cơ chế giảm FPS khi máy quá tải.
+- Chưa đo hiệu năng thực tế trên Snapdragon 665.
 - Trên Android 10–13, callback `MediaProjection.onStop` không được dùng. Nếu người dùng thu hồi quyền, app có thể không dừng ngay cho đến khi bấm Dừng.
-- Overlay có thể bị OCR lại nếu nội dung hiển thị giống câu hỏi. Hiện chưa có bộ lọc riêng cho overlay.
-- Mỗi câu hỏi lỗi mạng sẽ không tự thử lại khi màn hình không đổi.
+- Lỗi mạng không tự thử lại. Bấm **Chọn vùng câu hỏi** lần nữa để quét lại.

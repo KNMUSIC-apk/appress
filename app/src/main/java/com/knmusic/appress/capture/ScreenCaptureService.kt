@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -25,11 +26,12 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.knmusic.appress.AppContainer
-import com.knmusic.appress.core.CaptureCadence
 import com.knmusic.appress.core.DetectedQuestion
 import com.knmusic.appress.core.MonitorState
 import com.knmusic.appress.core.MonitorStatus
+import com.knmusic.appress.core.NormRect
 import com.knmusic.appress.core.SolveResult
+import com.knmusic.appress.core.TextNormalizer
 import com.knmusic.appress.overlay.FloatingOverlayService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -40,27 +42,23 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Chụp màn hình qua MediaProjection, chạy OCR khi màn hình đổi, rồi gửi câu hỏi mới cho AI.
- * Mỗi lần bắt đầu cần người dùng cấp quyền lại (yêu cầu của Android).
+ * Giữ phiên MediaProjection. Không quét toàn màn hình: chỉ khi người dùng khoanh vùng câu hỏi và
+ * bấm Xác nhận thì mới chụp, cắt đúng vùng đó, OCR rồi gửi AI.
  */
 class ScreenCaptureService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val frames = FrameProcessor()
     private val ocr = TextRecognizer()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
-    private var loop: Job? = null
     private var paused = false
-    private var cadence = CaptureCadence()
-    private var lastQuestionKey: String? = null
-    private var solveJob: Job? = null
+    private var scanJob: Job? = null
+    private var selection: RegionSelectionOverlay? = null
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -73,6 +71,7 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startMonitoring(intent)
+            ACTION_SCAN -> startSelection()
             ACTION_PAUSE -> setPaused(true)
             ACTION_RESUME -> setPaused(false)
             ACTION_STOP -> stopMonitoring()
@@ -98,7 +97,7 @@ class ScreenCaptureService : Service() {
                 mp.registerCallback(projectionCallback, mainHandler)
             }
             val metrics = resources.displayMetrics
-            // Chụp ở nửa độ phân giải để giảm bộ nhớ và thời gian OCR.
+            // Chụp ở nửa độ phân giải để giảm bộ nhớ khi cắt và OCR.
             val width = (metrics.widthPixels / 2) and 1.inv()
             val height = (metrics.heightPixels / 2) and 1.inv()
             val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
@@ -116,8 +115,6 @@ class ScreenCaptureService : Service() {
             reader = imageReader
             display = virtual
             paused = false
-            cadence = CaptureCadence()
-            lastQuestionKey = null
             MonitorState.update {
                 it.copy(
                     status = MonitorStatus.RUNNING,
@@ -125,45 +122,70 @@ class ScreenCaptureService : Service() {
                     latestQuestion = null,
                     latestAnswer = null,
                     solving = false,
+                    aiMessage = "Bấm Chọn vùng câu hỏi để bắt đầu.",
                 )
             }
             if (Settings.canDrawOverlays(this)) {
                 startService(Intent(this, FloatingOverlayService::class.java))
             }
-            loop = scope.launch { runLoop() }
         } catch (e: Exception) {
             Log.e(TAG, "Không thể bắt đầu chụp màn hình", e)
             stopMonitoring("Không thể bắt đầu chụp màn hình")
         }
     }
 
-    private suspend fun runLoop() {
-        while (currentCoroutineContext().isActive) {
-            if (!paused) {
-                try {
-                    captureOnce()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Bỏ qua một khung hình lỗi", e)
-                }
+    private fun startSelection() {
+        if (projection == null) return setMessage("Bấm Bắt đầu realtime trước khi chọn vùng câu hỏi.")
+        if (!Settings.canDrawOverlays(this)) return setMessage("Cần quyền hiển thị trên ứng dụng khác để chọn vùng.")
+        selection?.dismiss()
+        selection = RegionSelectionOverlay(
+            context = this,
+            onConfirm = { rect ->
+                selection = null
+                scanRegion(rect)
+            },
+            onCancel = { selection = null },
+        ).also { it.show() }
+    }
+
+    /** Vùng mới thay vùng cũ: hủy OCR và AI của lượt trước. */
+    private fun scanRegion(rect: NormRect) {
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            try {
+                runScan(rect)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Lỗi khi quét vùng", e)
+                MonitorState.update { it.copy(capturing = false, solving = false) }
+                setMessage("Lỗi khi đọc vùng đã chọn: ${e.message ?: e::class.java.simpleName}")
             }
-            delay(cadence.delayMs(SystemClock.elapsedRealtime()))
         }
     }
 
-    /** Chụp một khung; nếu màn hình đổi thì OCR và chuyển văn bản cho việc nhận diện câu hỏi. */
-    private suspend fun captureOnce() {
-        val image = reader?.acquireLatestImage() ?: return
-        val now = SystemClock.elapsedRealtime()
-        val frame = try {
-            frames.process(image)
+    private suspend fun runScan(rect: NormRect) {
+        val startedAt = SystemClock.elapsedRealtime()
+        if (paused) return setMessage("Đang tạm dừng. Bấm Tiếp tục rồi chọn lại vùng.")
+        if (!AppContainer.providers.hasUsable()) {
+            return setMessage("Chưa bật nhà cung cấp AI nào có API key. Mở Cài đặt để thêm.")
+        }
+        MonitorState.update {
+            it.copy(capturing = true, solving = false, latestAnswer = null, aiMessage = "Đang quét vùng đã chọn…")
+        }
+        // Đợi lớp chọn vùng biến khỏi màn hình để ảnh không chứa khung chọn.
+        delay(OVERLAY_HIDE_MS)
+        syncCaptureSize()
+        val image = acquireImage()
+        MonitorState.update { it.copy(capturing = false) }
+        if (image == null) return setMessage("Không lấy được khung hình. Hãy thử lại.")
+
+        val bitmap = try {
+            ImageCropper.crop(image, rect)
         } finally {
             image.close()
         }
-        if (!frame.changed) return
-        cadence.onChange(now)
-        val bitmap = frame.bitmap ?: return
+        MonitorState.update { it.copy(aiMessage = "Đang đọc câu hỏi…") }
         val ocrStart = SystemClock.elapsedRealtime()
         val text = try {
             ocr.recognize(bitmap)
@@ -173,58 +195,37 @@ class ScreenCaptureService : Service() {
         val ocrMs = SystemClock.elapsedRealtime() - ocrStart
         Log.i(TAG, "OCR $ocrMs ms")
         MonitorState.update { it.copy(lastOcrMs = ocrMs) }
-        handleText(text, detectedAt = now)
+        if (text.isBlank()) return setMessage("Không đọc được chữ trong vùng đã chọn. Hãy khoanh sát câu hỏi hơn.")
+
+        // Người dùng đã khoanh vùng, nên nếu không nhận ra cấu trúc câu hỏi thì gửi nguyên văn bản.
+        val question = AppContainer.detector.detect(text) ?: DetectedQuestion(TextNormalizer.normalize(text), emptyList())
+        answer(question, startedAt)
     }
 
-    private fun handleText(text: String, detectedAt: Long) {
-        val question = AppContainer.detector.detect(text) ?: return
-        if (!AppContainer.ui.state.value.autoAnswer) {
-            MonitorState.update {
-                it.copy(latestQuestion = question.stem, latestAnswer = null, aiMessage = "Tự động trả lời đang tắt. Bật lại trong mục Tự động trả lời.")
-            }
-            return
-        }
-        if (!AppContainer.providers.hasUsable()) {
-            // Không đánh dấu câu này là đã xử lý, để sau khi bật nhà cung cấp vẫn được giải.
-            MonitorState.update {
-                it.copy(latestQuestion = question.stem, aiMessage = "Chưa bật nhà cung cấp AI nào có API key. Mở Cài đặt để thêm.")
-            }
-            return
-        }
-        if (question.fingerprint == lastQuestionKey) return
-        lastQuestionKey = question.fingerprint
-        // Câu mới thay câu cũ: hủy lời giải đang chờ để đáp án cũ không ghi đè câu mới.
-        solveJob?.cancel()
-        solveJob = null
-        MonitorState.update { it.copy(latestQuestion = question.stem, latestAnswer = null, solving = false) }
-
+    private suspend fun answer(question: DetectedQuestion, startedAt: Long) {
+        MonitorState.update { it.copy(latestQuestion = question.stem) }
         AppContainer.history.find(question.fingerprint)?.let { cached ->
-            MonitorState.update { it.copy(latestAnswer = cached, aiMessage = "Lấy từ bộ nhớ đệm") }
+            MonitorState.update { it.copy(latestAnswer = cached, aiMessage = "Đã có đáp án · lấy từ bộ nhớ đệm") }
             return
         }
-        solveJob = scope.launch { solve(question, detectedAt) }
-    }
-
-    private suspend fun solve(question: DetectedQuestion, detectedAt: Long) {
-        // Chờ chữ ổn định: câu đang hiện dần sẽ bị hủy bởi bản OCR sau, trước khi tốn một lượt AI.
-        delay(SETTLE_MS)
-        MonitorState.update { it.copy(solving = true) }
+        MonitorState.update { it.copy(solving = true, aiMessage = "AI đang suy nghĩ…") }
         val aiStart = SystemClock.elapsedRealtime()
         val result = AppContainer.ai.solve(question)
+        // Lượt đã bị thay bằng vùng khác thì không ghi đáp án cũ lên màn hình.
         currentCoroutineContext().ensureActive()
         when (result) {
             is SolveResult.Solved -> {
                 AppContainer.history.remember(question, result.answer)
-                val elapsed = SystemClock.elapsedRealtime() - detectedAt
                 val aiMs = SystemClock.elapsedRealtime() - aiStart
-                Log.i(TAG, "AI $aiMs ms, tổng $elapsed ms")
+                val total = SystemClock.elapsedRealtime() - startedAt
+                Log.i(TAG, "AI $aiMs ms, tổng $total ms")
                 MonitorState.update {
                     it.copy(
                         latestAnswer = result.answer,
                         solving = false,
-                        aiMessage = "AI đã trả lời sau $elapsed ms",
+                        aiMessage = "Đã có đáp án · $total ms",
                         lastAiMs = aiMs,
-                        lastTotalMs = elapsed,
+                        lastTotalMs = total,
                     )
                 }
             }
@@ -236,6 +237,31 @@ class ScreenCaptureService : Service() {
             }
         }
     }
+
+    /** Lấy khung mới nhất. ImageReader chỉ nhận khung khi màn hình đổi, nên thử lại trong thời gian ngắn. */
+    private suspend fun acquireImage(): Image? {
+        repeat(ACQUIRE_TRIES) {
+            reader?.acquireLatestImage()?.let { return it }
+            delay(ACQUIRE_STEP_MS)
+        }
+        return null
+    }
+
+    /** Khớp kích thước ảnh với hướng màn hình hiện tại (sau khi xoay) để toạ độ vùng chọn đúng. */
+    private fun syncCaptureSize() {
+        val current = reader ?: return
+        val metrics = resources.displayMetrics
+        val width = (metrics.widthPixels / 2) and 1.inv()
+        val height = (metrics.heightPixels / 2) and 1.inv()
+        if (current.width == width && current.height == height) return
+        val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        display?.resize(width, height, metrics.densityDpi)
+        display?.setSurface(next.surface)
+        current.close()
+        reader = next
+    }
+
+    private fun setMessage(text: String) = MonitorState.update { it.copy(aiMessage = text) }
 
     private fun setPaused(value: Boolean) {
         if (projection == null) return
@@ -251,6 +277,7 @@ class ScreenCaptureService : Service() {
                 status = MonitorStatus.IDLE,
                 startedAtMillis = null,
                 solving = false,
+                capturing = false,
                 aiMessage = message ?: it.aiMessage,
             )
         }
@@ -259,10 +286,10 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCapture() {
-        loop?.cancel()
-        loop = null
-        solveJob?.cancel()
-        solveJob = null
+        selection?.dismiss()
+        selection = null
+        scanJob?.cancel()
+        scanJob = null
         display?.release()
         display = null
         reader?.close()
@@ -282,7 +309,7 @@ class ScreenCaptureService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_search)
             .setContentTitle("AI Solver đang hoạt động")
-            .setContentText(if (paused) "Đã tạm dừng giám sát" else "Đang tìm câu hỏi trên màn hình")
+            .setContentText(if (paused) "Đã tạm dừng" else "Sẵn sàng chọn vùng câu hỏi")
             .setOngoing(true)
             .addAction(0, if (paused) "Tiếp tục" else "Tạm dừng", servicePendingIntent(toggleAction, 1))
             .addAction(0, "Dừng", servicePendingIntent(ACTION_STOP, 2))
@@ -309,12 +336,13 @@ class ScreenCaptureService : Service() {
         releaseCapture()
         scope.cancel()
         ocr.close()
-        MonitorState.update { it.copy(status = MonitorStatus.IDLE, startedAtMillis = null, solving = false) }
+        MonitorState.update { it.copy(status = MonitorStatus.IDLE, startedAtMillis = null, solving = false, capturing = false) }
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_START = "com.knmusic.appress.action.START"
+        const val ACTION_SCAN = "com.knmusic.appress.action.SCAN"
         const val ACTION_PAUSE = "com.knmusic.appress.action.PAUSE"
         const val ACTION_RESUME = "com.knmusic.appress.action.RESUME"
         const val ACTION_STOP = "com.knmusic.appress.action.STOP"
@@ -324,7 +352,9 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "monitoring"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "ScreenCapture"
-        private const val SETTLE_MS = 400L
+        private const val OVERLAY_HIDE_MS = 200L
+        private const val ACQUIRE_TRIES = 10
+        private const val ACQUIRE_STEP_MS = 50L
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, ScreenCaptureService::class.java)

@@ -22,7 +22,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -112,7 +111,7 @@ internal fun PerformanceScreen(onBack: () -> Unit) {
                 }
                 MetricRow("Nhận diện chữ (OCR)", state.lastOcrMs)
                 MetricRow("AI trả lời", state.lastAiMs)
-                MetricRow("Tổng từ lúc thấy câu hỏi", state.lastTotalMs)
+                MetricRow("Tổng từ lúc xác nhận vùng", state.lastTotalMs)
             }
             SectionCard(title = "Ghi chú") {
                 Text(
@@ -175,54 +174,6 @@ internal fun AppearanceScreen(onBack: () -> Unit) {
                     options = listOf(0 to "Nhỏ", 1 to "Vừa", 2 to "Lớn"),
                     selected = settings.fontStep,
                     onSelect = { step -> ui.update { it.copy(fontStep = step) } },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun AutoAnswerScreen(onBack: () -> Unit) {
-    val settings by AppContainer.ui.state.collectAsStateWithLifecycle()
-    ScreenFrame(title = "Tự động trả lời", onBack = onBack) {
-        Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            SectionCard(title = "Trả lời tự động") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Gọi AI khi phát hiện câu hỏi", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Khi tắt, app vẫn nhận diện câu hỏi nhưng không gọi AI.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.size(12.dp))
-                    Switch(
-                        checked = settings.autoAnswer,
-                        onCheckedChange = { on -> AppContainer.ui.update { it.copy(autoAnswer = on) } },
-                    )
-                }
-            }
-            SectionCard(title = "Cách giám sát") {
-                Text(
-                    "Khi màn hình đổi, app chụp khoảng 4 khung mỗi giây trong 2 giây, sau đó giảm xuống khoảng 2 khung mỗi giây.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.size(8.dp))
-                Text(
-                    "OCR chỉ chạy khi màn hình đổi. Câu đang hiện dở được chờ 400 ms trước khi gửi AI.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.size(8.dp))
-                Text(
-                    "Mỗi câu chỉ gửi AI một lần. Câu đã giải được lấy từ bộ nhớ đệm.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

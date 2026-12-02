@@ -13,6 +13,8 @@ data class MonitorUiState(
     val latestQuestion: String? = null,
     val latestAnswer: Answer? = null,
     val solving: Boolean = false,
+    /** Đang chụp vùng đã chọn: bong bóng nổi ẩn để không lọt vào ảnh. */
+    val capturing: Boolean = false,
     val aiMessage: String = "Chưa có yêu cầu AI",
     /** Số đo lần gần nhất, dùng cho màn Hiệu năng. Null khi chưa có số liệu. */
     val lastOcrMs: Long? = null,

@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
 private val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 /** Các màn hình. Điều hướng bằng trạng thái, không cần thư viện navigation cho app nhỏ này. */
-private enum class Screen { HOME, PROVIDERS, HISTORY, PERFORMANCE, APPEARANCE, AUTO_ANSWER }
+private enum class Screen { HOME, PROVIDERS, HISTORY, PERFORMANCE, APPEARANCE }
 
 @Composable
 private fun AppRoot() {
@@ -104,7 +104,6 @@ private fun AppRoot() {
         Screen.HISTORY -> HistoryScreen(onBack = back)
         Screen.PERFORMANCE -> PerformanceScreen(onBack = back)
         Screen.APPEARANCE -> AppearanceScreen(onBack = back)
-        Screen.AUTO_ANSWER -> AutoAnswerScreen(onBack = back)
     }
 }
 
@@ -396,7 +395,6 @@ private fun HistoryCard(history: List<QuestionHistory.Entry>, onViewAll: () -> U
 private fun NavCard(onNavigate: (Screen) -> Unit) {
     SectionCard(title = "Cài đặt và công cụ") {
         NavRow("Nhà cung cấp AI", "API key, model và thứ tự ưu tiên") { onNavigate(Screen.PROVIDERS) }
-        NavRow("Tự động trả lời", "Bật, tắt và cách giám sát màn hình") { onNavigate(Screen.AUTO_ANSWER) }
         NavRow("Hiệu năng", "Thời gian OCR và thời gian AI") { onNavigate(Screen.PERFORMANCE) }
         NavRow("Giao diện", "Chế độ sáng/tối, màu nhấn, cỡ chữ") { onNavigate(Screen.APPEARANCE) }
     }
