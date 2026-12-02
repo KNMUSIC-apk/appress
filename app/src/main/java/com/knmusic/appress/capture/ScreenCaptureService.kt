@@ -164,11 +164,13 @@ class ScreenCaptureService : Service() {
         if (!frame.changed) return
         cadence.onChange(now)
         val bitmap = frame.bitmap ?: return
+        val ocrStart = SystemClock.elapsedRealtime()
         val text = try {
             ocr.recognize(bitmap)
         } finally {
             bitmap.recycle()
         }
+        Log.i(TAG, "OCR ${SystemClock.elapsedRealtime() - ocrStart} ms")
         handleText(text, detectedAt = now)
     }
 
@@ -199,13 +201,14 @@ class ScreenCaptureService : Service() {
         // Chờ chữ ổn định: câu đang hiện dần sẽ bị hủy bởi bản OCR sau, trước khi tốn một lượt AI.
         delay(SETTLE_MS)
         MonitorState.update { it.copy(solving = true) }
+        val aiStart = SystemClock.elapsedRealtime()
         val result = AppContainer.ai.solve(question)
         currentCoroutineContext().ensureActive()
         when (result) {
             is SolveResult.Solved -> {
                 AppContainer.history.remember(question, result.answer)
                 val elapsed = SystemClock.elapsedRealtime() - detectedAt
-                Log.i(TAG, "Đã trả lời sau $elapsed ms")
+                Log.i(TAG, "AI ${SystemClock.elapsedRealtime() - aiStart} ms, tổng $elapsed ms")
                 MonitorState.update {
                     it.copy(latestAnswer = result.answer, solving = false, aiMessage = "AI đã trả lời sau $elapsed ms")
                 }

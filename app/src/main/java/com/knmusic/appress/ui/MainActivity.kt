@@ -187,7 +187,7 @@ private fun MainScreen(onOpenSettings: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Header()
+            Header(onOpenSettings = onOpenSettings)
             StatusCard(state, startedAt?.let { now - it } ?: 0L)
             ControlRow(
                 status = state.status,
@@ -223,7 +223,7 @@ private fun MainScreen(onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun Header() {
+private fun Header(onOpenSettings: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(
             modifier = Modifier
@@ -234,7 +234,7 @@ private fun Header() {
         ) {
             Text("AI", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
         }
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text("AI Solver", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             Text(
                 "Tự động tìm và giải câu hỏi trên màn hình",
@@ -242,6 +242,7 @@ private fun Header() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        TextButton(onClick = onOpenSettings) { Text("Cài đặt") }
     }
 }
 
