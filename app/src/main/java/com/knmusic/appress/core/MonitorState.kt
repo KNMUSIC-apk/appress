@@ -14,6 +14,10 @@ data class MonitorUiState(
     val latestAnswer: Answer? = null,
     val solving: Boolean = false,
     val aiMessage: String = "Chưa có yêu cầu AI",
+    /** Số đo lần gần nhất, dùng cho màn Hiệu năng. Null khi chưa có số liệu. */
+    val lastOcrMs: Long? = null,
+    val lastAiMs: Long? = null,
+    val lastTotalMs: Long? = null,
 )
 
 /** Trạng thái giám sát dùng chung giữa service, overlay và giao diện. */

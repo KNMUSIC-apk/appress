@@ -170,12 +170,20 @@ class ScreenCaptureService : Service() {
         } finally {
             bitmap.recycle()
         }
-        Log.i(TAG, "OCR ${SystemClock.elapsedRealtime() - ocrStart} ms")
+        val ocrMs = SystemClock.elapsedRealtime() - ocrStart
+        Log.i(TAG, "OCR $ocrMs ms")
+        MonitorState.update { it.copy(lastOcrMs = ocrMs) }
         handleText(text, detectedAt = now)
     }
 
     private fun handleText(text: String, detectedAt: Long) {
         val question = AppContainer.detector.detect(text) ?: return
+        if (!AppContainer.ui.state.value.autoAnswer) {
+            MonitorState.update {
+                it.copy(latestQuestion = question.stem, latestAnswer = null, aiMessage = "Tự động trả lời đang tắt. Bật lại trong mục Tự động trả lời.")
+            }
+            return
+        }
         if (!AppContainer.providers.hasUsable()) {
             // Không đánh dấu câu này là đã xử lý, để sau khi bật nhà cung cấp vẫn được giải.
             MonitorState.update {
@@ -208,9 +216,16 @@ class ScreenCaptureService : Service() {
             is SolveResult.Solved -> {
                 AppContainer.history.remember(question, result.answer)
                 val elapsed = SystemClock.elapsedRealtime() - detectedAt
-                Log.i(TAG, "AI ${SystemClock.elapsedRealtime() - aiStart} ms, tổng $elapsed ms")
+                val aiMs = SystemClock.elapsedRealtime() - aiStart
+                Log.i(TAG, "AI $aiMs ms, tổng $elapsed ms")
                 MonitorState.update {
-                    it.copy(latestAnswer = result.answer, solving = false, aiMessage = "AI đã trả lời sau $elapsed ms")
+                    it.copy(
+                        latestAnswer = result.answer,
+                        solving = false,
+                        aiMessage = "AI đã trả lời sau $elapsed ms",
+                        lastAiMs = aiMs,
+                        lastTotalMs = elapsed,
+                    )
                 }
             }
             is SolveResult.Unclear -> MonitorState.update {

@@ -44,7 +44,11 @@ app/src/main/java/com/knmusic/appress/
 ├── settings/                 # ProviderSettingsStore (cài đặt) và SecretBox (mã hóa key)
 ├── capture/                  # MediaProjection, ImageReader, ML Kit OCR
 ├── overlay/                  # Bong bóng nổi (WindowManager)
-└── ui/MainActivity.kt        # Giao diện Compose, gồm màn Cài đặt
+└── ui/                       # Compose Material 3
+    ├── MainActivity.kt       # Màn chính (dashboard) và điều hướng giữa các màn
+    ├── Theme.kt              # Sáng/tối, màu nhấn, cỡ chữ, khung màn hình chung
+    ├── Screens.kt            # Lịch sử, Hiệu năng, Giao diện, Tự động trả lời
+    └── SettingsScreen.kt     # Nhà cung cấp AI và API key
 ```
 
 Xem thêm [ARCHITECTURE.md](ARCHITECTURE.md).

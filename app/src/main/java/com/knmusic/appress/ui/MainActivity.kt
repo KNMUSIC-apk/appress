@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,12 +19,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,28 +46,24 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -76,7 +74,6 @@ import com.knmusic.appress.core.MonitorState
 import com.knmusic.appress.core.MonitorStatus
 import com.knmusic.appress.core.MonitorUiState
 import com.knmusic.appress.core.QuestionHistory
-import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -91,61 +88,33 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Bảng màu: xanh thông đậm làm nền thương hiệu, hổ phách làm màu đáp án để nổi bật.
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2F5D62),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFCFE6E2),
-    onPrimaryContainer = Color(0xFF0B2C30),
-    tertiary = Color(0xFFB7791F),
-    background = Color(0xFFF6F4EF),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFEDEAE3),
-    onSurface = Color(0xFF1A2226),
-    onSurfaceVariant = Color(0xFF55636A),
-    error = Color(0xFFB3261E),
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8CC7C9),
-    onPrimary = Color(0xFF00363A),
-    primaryContainer = Color(0xFF1E4A4E),
-    onPrimaryContainer = Color(0xFFCFE6E2),
-    tertiary = Color(0xFFF2C078),
-    background = Color(0xFF0F1417),
-    surface = Color(0xFF171E22),
-    surfaceVariant = Color(0xFF222B30),
-    onSurface = Color(0xFFE6ECEE),
-    onSurfaceVariant = Color(0xFF9AA8AE),
-    error = Color(0xFFF2B8B5),
-)
-
-@Composable
-private fun AppressTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
-        content = content,
-    )
-}
-
 private val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+/** Các màn hình. Điều hướng bằng trạng thái, không cần thư viện navigation cho app nhỏ này. */
+private enum class Screen { HOME, PROVIDERS, HISTORY, PERFORMANCE, APPEARANCE, AUTO_ANSWER }
 
 @Composable
 private fun AppRoot() {
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    if (showSettings) {
-        SettingsScreen(onBack = { showSettings = false })
-    } else {
-        MainScreen(onOpenSettings = { showSettings = true })
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    BackHandler(enabled = screen != Screen.HOME) { screen = Screen.HOME }
+    val back: () -> Unit = { screen = Screen.HOME }
+    when (screen) {
+        Screen.HOME -> MainScreen(onNavigate = { screen = it })
+        Screen.PROVIDERS -> SettingsScreen(onBack = back)
+        Screen.HISTORY -> HistoryScreen(onBack = back)
+        Screen.PERFORMANCE -> PerformanceScreen(onBack = back)
+        Screen.APPEARANCE -> AppearanceScreen(onBack = back)
+        Screen.AUTO_ANSWER -> AutoAnswerScreen(onBack = back)
     }
 }
 
 @Composable
-private fun MainScreen(onOpenSettings: () -> Unit) {
+private fun MainScreen(onNavigate: (Screen) -> Unit) {
     val context = LocalContext.current
     val state by MonitorState.state.collectAsStateWithLifecycle()
     val history by AppContainer.history.entries.collectAsStateWithLifecycle()
     val hasKey = remember { AppContainer.providers.hasUsable() }
+    val onOpenSettings: () -> Unit = { onNavigate(Screen.PROVIDERS) }
     var canDrawOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canDrawOverlay = Settings.canDrawOverlays(context)
@@ -179,45 +148,48 @@ private fun MainScreen(onOpenSettings: () -> Unit) {
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Header(onOpenSettings = onOpenSettings)
-            StatusCard(state, startedAt?.let { now - it } ?: 0L)
-            ControlRow(
-                status = state.status,
-                onStart = {
-                    if (hasKey) {
-                        captureLauncher.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
-                    } else {
-                        Toast.makeText(context, "Bật nhà cung cấp AI và nhập API key trước", Toast.LENGTH_SHORT).show()
-                        onOpenSettings()
-                    }
-                },
-                onPauseToggle = {
-                    ScreenCaptureService.send(
-                        context,
-                        if (state.status == MonitorStatus.PAUSED) ScreenCaptureService.ACTION_RESUME else ScreenCaptureService.ACTION_PAUSE,
-                    )
-                },
-                onStop = { ScreenCaptureService.send(context, ScreenCaptureService.ACTION_STOP) },
-            )
-            if (!canDrawOverlay) {
-                OverlayPermissionCard(onGrant = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                    )
-                })
+        Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Header(onOpenSettings = onOpenSettings)
+                StatusCard(state, startedAt?.let { now - it } ?: 0L)
+                ControlRow(
+                    status = state.status,
+                    onStart = {
+                        if (hasKey) {
+                            captureLauncher.launch(context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                        } else {
+                            Toast.makeText(context, "Bật nhà cung cấp AI và nhập API key trước", Toast.LENGTH_SHORT).show()
+                            onOpenSettings()
+                        }
+                    },
+                    onPauseToggle = {
+                        ScreenCaptureService.send(
+                            context,
+                            if (state.status == MonitorStatus.PAUSED) ScreenCaptureService.ACTION_RESUME else ScreenCaptureService.ACTION_PAUSE,
+                        )
+                    },
+                    onStop = { ScreenCaptureService.send(context, ScreenCaptureService.ACTION_STOP) },
+                )
+                if (!canDrawOverlay) {
+                    OverlayPermissionCard(onGrant = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                        )
+                    })
+                }
+                if (!hasKey) AiKeyCard(onOpenSettings = onOpenSettings)
+                QuestionCard(state)
+                AnswerCard(state)
+                HistoryCard(history, onViewAll = { onNavigate(Screen.HISTORY) })
+                NavCard(onNavigate = onNavigate)
             }
-            if (!hasKey) AiKeyCard(onOpenSettings = onOpenSettings)
-            QuestionCard(state)
-            AnswerCard(state)
-            HistoryCard(history)
         }
     }
 }
@@ -396,7 +368,7 @@ private fun AnswerCard(state: MonitorUiState) {
 }
 
 @Composable
-private fun HistoryCard(history: List<QuestionHistory.Entry>) {
+private fun HistoryCard(history: List<QuestionHistory.Entry>, onViewAll: () -> Unit) {
     SectionCard(title = "Lịch sử (${history.size})") {
         if (history.isEmpty()) {
             Text("Chưa có câu nào được giải.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -414,11 +386,38 @@ private fun HistoryCard(history: List<QuestionHistory.Entry>) {
                 Text(entry.answer.answer, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
             }
         }
+        if (history.isNotEmpty()) {
+            TextButton(onClick = onViewAll) { Text("Xem tất cả") }
+        }
     }
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun NavCard(onNavigate: (Screen) -> Unit) {
+    SectionCard(title = "Cài đặt và công cụ") {
+        NavRow("Nhà cung cấp AI", "API key, model và thứ tự ưu tiên") { onNavigate(Screen.PROVIDERS) }
+        NavRow("Tự động trả lời", "Bật, tắt và cách giám sát màn hình") { onNavigate(Screen.AUTO_ANSWER) }
+        NavRow("Hiệu năng", "Thời gian OCR và thời gian AI") { onNavigate(Screen.PERFORMANCE) }
+        NavRow("Giao diện", "Chế độ sáng/tối, màu nhấn, cỡ chữ") { onNavigate(Screen.APPEARANCE) }
+    }
+}
+
+@Composable
+private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),

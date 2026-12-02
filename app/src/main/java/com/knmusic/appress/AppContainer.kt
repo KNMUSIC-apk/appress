@@ -8,6 +8,7 @@ import com.knmusic.appress.core.AiClient
 import com.knmusic.appress.core.QuestionDetector
 import com.knmusic.appress.core.QuestionHistory
 import com.knmusic.appress.settings.ProviderSettingsStore
+import com.knmusic.appress.settings.UiPrefs
 
 /** Khởi tạo thủ công các thành phần dùng chung. Đủ cho app nhỏ này, không cần DI framework. */
 object AppContainer {
@@ -16,6 +17,9 @@ object AppContainer {
     val health = ProviderHealth()
 
     lateinit var providers: ProviderManager
+        private set
+
+    lateinit var ui: UiPrefs
         private set
 
     /**
@@ -30,5 +34,6 @@ object AppContainer {
         if (!::providers.isInitialized) {
             providers = ProviderManager(ProviderSettingsStore(context.applicationContext), health)
         }
+        if (!::ui.isInitialized) ui = UiPrefs(context)
     }
 }
