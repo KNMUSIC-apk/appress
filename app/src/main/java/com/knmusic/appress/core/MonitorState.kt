@@ -32,6 +32,8 @@ data class MonitorUiState(
     val capturing: Boolean = false,
     /** Đang chạm vào màn hình: bong bóng nổi cũng ẩn để không chắn điểm chạm. */
     val tapping: Boolean = false,
+    /** Đang khoanh vùng câu hỏi: ẩn bong bóng nổi để không vướng khi kéo khung. */
+    val selecting: Boolean = false,
     /** Nhãn đáp án đang chờ người dùng xác nhận (hoặc đang đếm ngược để tự chạm). */
     val pendingPick: Char? = null,
     val aiMessage: String = "Chưa có yêu cầu AI",

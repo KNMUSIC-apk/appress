@@ -169,13 +169,18 @@ class ScreenCaptureService : Service() {
         if (projection == null) return setMessage("Bấm Bắt đầu realtime trước khi chọn vùng câu hỏi.")
         if (!Settings.canDrawOverlays(this)) return setMessage("Cần quyền hiển thị trên ứng dụng khác để chọn vùng.")
         selection?.dismiss()
+        MonitorState.update { it.copy(selecting = true) }
         selection = RegionSelectionOverlay(
             context = this,
             onConfirm = { rect ->
                 selection = null
+                MonitorState.update { it.copy(selecting = false) }
                 scanRegion(rect, test)
             },
-            onCancel = { selection = null },
+            onCancel = {
+                selection = null
+                MonitorState.update { it.copy(selecting = false) }
+            },
         ).also { it.show() }
     }
 
@@ -535,6 +540,7 @@ class ScreenCaptureService : Service() {
         lastQuestion = null
         selection?.dismiss()
         selection = null
+        MonitorState.update { it.copy(selecting = false) }
         scanJob?.cancel()
         scanJob = null
         display?.release()

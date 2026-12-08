@@ -99,7 +99,11 @@ class FloatingOverlayService : Service() {
         if (!attached) return
         lastStatus = state.status
         // Ẩn bong bóng khi đang chụp để không lọt vào ảnh vùng câu hỏi.
-        root.visibility = if (state.capturing || state.tapping) View.INVISIBLE else View.VISIBLE
+        root.visibility = if (state.capturing || state.tapping || state.selecting) View.INVISIBLE else View.VISIBLE
+        // Khi thu gọn, bong bóng hiện luôn đáp án (kèm dấu ? nếu độ tin cậy thấp) để không cần mở panel.
+        bubble.text = state.latestAnswer?.takeIf { it.answer.length <= 2 }
+            ?.let { if (it.lowConfidence) "${it.answer}?" else it.answer }
+            ?: "AI"
         statusView.text = when {
             state.capturing -> "Đang quét vùng…"
             state.tapping -> "Đang chạm đáp án…"
@@ -291,7 +295,8 @@ class FloatingOverlayService : Service() {
         const val TAP_SLOP_PX = 16f
         val RECOVERY_PHASES = setOf(ScanPhase.LOW_CONFIDENCE, ScanPhase.NEED_CLEARER_SCAN, ScanPhase.FAILED)
         val COLOR_ACCENT = 0xFFF2C078.toInt()
-        val COLOR_SURFACE = 0xFF1B2428.toInt()
+        // Nền panel bán trong suốt (alpha ~60%) để không che nội dung app bên dưới.
+        val COLOR_SURFACE = 0x991B2428.toInt()
         val COLOR_TEXT = 0xFFF2F5F6.toInt()
         val COLOR_MUTED = 0xFF9AA8AE.toInt()
         val COLOR_BUBBLE_TEXT = 0xFF14191C.toInt()
