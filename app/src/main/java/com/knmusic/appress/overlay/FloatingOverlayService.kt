@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.knmusic.appress.core.MonitorState
 import com.knmusic.appress.core.MonitorStatus
+import com.knmusic.appress.core.ScanPhase
 import com.knmusic.appress.capture.ScreenCaptureService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,7 @@ class FloatingOverlayService : Service() {
     private lateinit var pauseButton: TextView
     private lateinit var pickButton: TextView
     private lateinit var stopAutoButton: TextView
+    private lateinit var retryRow: LinearLayout
     private var lastStatus = MonitorStatus.IDLE
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -101,14 +103,19 @@ class FloatingOverlayService : Service() {
         statusView.text = when {
             state.capturing -> "Đang quét vùng…"
             state.tapping -> "Đang chạm đáp án…"
-            state.solving -> "AI đang suy nghĩ…"
-            state.status == MonitorStatus.RUNNING -> "Sẵn sàng"
             state.status == MonitorStatus.PAUSED -> "Tạm dừng"
-            else -> "Đã dừng"
+            state.status == MonitorStatus.IDLE -> "Đã dừng"
+            state.phase != ScanPhase.IDLE -> state.phase.label
+            else -> "Sẵn sàng"
         }
         questionView.text = state.latestQuestion ?: "Đang chờ câu hỏi…"
         answerView.text = state.latestAnswer?.answer ?: if (state.solving) "…" else "—"
-        explanationView.text = state.latestAnswer?.explanation ?: state.aiMessage
+        explanationView.text = when (state.phase) {
+            // Trạng thái cần người dùng xử lý: hiện lý do cụ thể và việc nên làm tiếp.
+            ScanPhase.LOW_CONFIDENCE, ScanPhase.NEED_CLEARER_SCAN, ScanPhase.FAILED -> state.aiMessage
+            else -> state.latestAnswer?.explanation ?: state.aiMessage
+        }
+        retryRow.visibility = if (state.phase in RECOVERY_PHASES) View.VISIBLE else View.GONE
         pauseButton.text = if (state.status == MonitorStatus.PAUSED) "Tiếp tục" else "Tạm dừng"
         state.pendingPick?.let { pickButton.text = "Chọn đáp án $it" }
         pickButton.visibility = if (state.pendingPick != null) View.VISIBLE else View.GONE
@@ -153,6 +160,18 @@ class FloatingOverlayService : Service() {
         panel.addView(questionView)
         panel.addView(answerView)
         panel.addView(explanationView)
+        retryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        retryRow.addView(action("Thử lại AI") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_RETRY) })
+        retryRow.addView(action("Quét lại vùng") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_SCAN) })
+        panel.addView(
+            retryRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            },
+        )
         panel.addView(
             primary("Chọn vùng câu hỏi") { ScreenCaptureService.send(this, ScreenCaptureService.ACTION_SCAN) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -270,6 +289,7 @@ class FloatingOverlayService : Service() {
     private companion object {
         const val ENTER_MS = 180L
         const val TAP_SLOP_PX = 16f
+        val RECOVERY_PHASES = setOf(ScanPhase.LOW_CONFIDENCE, ScanPhase.NEED_CLEARER_SCAN, ScanPhase.FAILED)
         val COLOR_ACCENT = 0xFFF2C078.toInt()
         val COLOR_SURFACE = 0xFF1B2428.toInt()
         val COLOR_TEXT = 0xFFF2F5F6.toInt()

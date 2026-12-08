@@ -10,16 +10,21 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Kết quả OCR: văn bản đầy đủ và từng dòng kèm khung bao (toạ độ pixel của ảnh đã đưa vào). */
-data class Recognized(val text: String, val lines: List<OcrLine>)
+/**
+ * Kết quả OCR: văn bản đầy đủ và từng dòng kèm khung bao. [inputWidth] x [inputHeight] là kích thước
+ * của ảnh đã đưa vào OCR, nên toạ độ dòng luôn quy về đúng ảnh đó (kể cả khi đã phóng to).
+ */
+data class Recognized(val text: String, val lines: List<OcrLine>, val inputWidth: Int, val inputHeight: Int)
 
 /** OCR cục bộ bằng ML Kit (chữ Latin, đủ cho tiếng Việt có dấu). Không gửi ảnh lên mạng. */
 class TextRecognizer {
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
     suspend fun recognize(bitmap: Bitmap): Recognized = suspendCancellableCoroutine { cont ->
+        val width = bitmap.width
+        val height = bitmap.height
         recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { cont.resume(Recognized(it.text, it.toLines())) }
+            .addOnSuccessListener { cont.resume(Recognized(it.text, it.toLines(), width, height)) }
             .addOnFailureListener { cont.resumeWithException(it) }
     }
 

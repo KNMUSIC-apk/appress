@@ -1,6 +1,7 @@
 package com.knmusic.appress.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,7 @@ class AnswerParserTest {
         assertEquals("B", a.answer)
         assertEquals("2+5x3=17", a.explanation)
         assertEquals(0.98, a.confidence, 1e-9)
+        assertFalse(a.lowConfidence)
     }
 
     @Test
@@ -36,10 +38,16 @@ class AnswerParserTest {
     }
 
     @Test
-    fun rejectsEmptyAnswerAsUnclear() {
+    fun emptyAnswerIsMissingWithExplanationAsDetail() {
+        val r = AnswerParser.parse("""{"answer": "", "explanation": "Thiếu hình vẽ", "confidence": 0}""", abcd)
+        assertEquals("Thiếu hình vẽ", (r as ParseResult.Missing).detail)
+    }
+
+    @Test
+    fun emptyAnswerWithoutExplanationGetsDefaultDetail() {
         val r = AnswerParser.parse("""{"answer": "", "explanation": "", "confidence": 0}""", abcd)
-        assertTrue(r is ParseResult.Rejected)
-        assertTrue((r as ParseResult.Rejected).reason.contains("không chắc"))
+        assertTrue(r is ParseResult.Missing)
+        assertTrue((r as ParseResult.Missing).detail.contains("không đủ thông tin"))
     }
 
     @Test
@@ -49,9 +57,10 @@ class AnswerParserTest {
     }
 
     @Test
-    fun rejectsLowConfidence() {
-        val r = AnswerParser.parse("""{"answer": "A", "confidence": 0.2}""", abcd)
-        assertTrue(r is ParseResult.Rejected)
+    fun lowConfidenceAnswerIsKeptAndLabelled() {
+        val a = valid(AnswerParser.parse("""{"answer": "A", "confidence": 0.2}""", abcd))
+        assertEquals("A", a.answer)
+        assertTrue(a.lowConfidence)
     }
 
     @Test

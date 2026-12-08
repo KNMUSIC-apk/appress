@@ -4,6 +4,7 @@ import android.content.Context
 import com.knmusic.appress.ai.ProviderChain
 import com.knmusic.appress.ai.ProviderHealth
 import com.knmusic.appress.ai.ProviderManager
+import com.knmusic.appress.ai.rotatedFrom
 import com.knmusic.appress.core.AiClient
 import com.knmusic.appress.core.AutoSelectLog
 import com.knmusic.appress.core.QuestionDetector
@@ -30,10 +31,17 @@ object AppContainer {
 
     /**
      * Mỗi nhà cung cấp tối đa khoảng 10 giây (4 giây kết nối, 6 giây chờ đọc). Chuỗi đã tự chuyển
-     * sang nhà cung cấp kế tiếp nên không thử lại cả chuỗi; 20 giây là chốt an toàn cho cả lượt.
+     * sang nhà cung cấp kế tiếp nên không thử lại cả chuỗi; 20 giây là chốt an toàn cho mỗi lượt.
+     * Lượt thử lại bắt đầu từ nhà cung cấp kế tiếp trong danh sách đã bật.
      */
     val ai: AiClient by lazy {
-        AiClient(ProviderChain({ providers.activeEntries() }, health), timeoutMs = 20_000, maxAttempts = 1)
+        AiClient(
+            providerFor = { attempt ->
+                ProviderChain({ providers.activeEntries().rotatedFrom(attempt) }, health)
+            },
+            timeoutMs = 20_000,
+            retries = 2,
+        )
     }
 
     fun init(context: Context) {

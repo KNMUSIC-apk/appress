@@ -12,7 +12,8 @@
 - OCR cục bộ bằng ML Kit; không gửi ảnh màn hình lên mạng.
 - Nhận diện câu hỏi và đáp án A–D trong vùng đã chọn. Nếu không nhận diện được cấu trúc câu hỏi, app gửi toàn bộ chữ trong vùng.
 - Cache theo khóa câu hỏi: câu đã giải không gọi AI lại.
-- AI trả về JSON `{"answer", "explanation", "confidence"}`. Nếu đề thiếu dữ kiện hoặc độ tin cậy thấp, app báo "chưa đủ thông tin" thay vì bịa đáp án.
+- AI trả về JSON `{"answer", "explanation", "confidence"}`. Độ tin cậy thấp vẫn hiện đáp án kèm nhãn "Độ tin cậy thấp" (không lưu cache). Nếu AI không chọn được vì thiếu dữ kiện, app nêu rõ thiếu gì và đề nghị quét lại vùng rõ hơn.
+- Khi AI chưa chắc, mất mạng hoặc hết thời gian chờ, app tự thử lại tối đa 2 lần, mỗi lần chuyển sang nhà cung cấp tiếp theo đã bật (theo thứ tự ưu tiên). Chỉ dùng nhà cung cấp người dùng đã bật và có key, không tự chuyển sang model trả phí. Nút **Thử lại AI** và **Quét lại vùng** xuất hiện khi cần.
 - Quét câu tiếp theo không cần bấm lại **Bắt đầu realtime**. Quyền chụp màn hình được giữ đến khi bạn bấm Dừng.
 - Bong bóng nổi: kéo được, mở/thu panel, tạm dừng, dừng, đóng. Nhãn trạng thái hiện: Đang quét vùng, AI đang suy nghĩ, Sẵn sàng hoặc Tạm dừng. Đáp án hiện ngay trong bong bóng khi có.
 - Thông báo thường trực khi đang giám sát.

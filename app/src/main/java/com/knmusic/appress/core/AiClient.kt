@@ -23,7 +23,13 @@ enum class FailureKind { TIMEOUT, OFFLINE, NOT_CONFIGURED, UNKNOWN }
 
 sealed interface SolveResult {
     data class Solved(val answer: Answer) : SolveResult
-    data class Unclear(val message: String) : SolveResult
+
+    /**
+     * AI chưa chọn được đáp án. [needsScan] = true khi thiếu thông tin trong ảnh chụp,
+     * khi đó người dùng nên quét lại vùng rõ hơn. Lỗi định dạng thì chỉ cần thử lại.
+     */
+    data class Unclear(val message: String, val needsScan: Boolean) : SolveResult
+
     data class Failed(val kind: FailureKind, val message: String) : SolveResult
 }
 
@@ -33,50 +39,76 @@ Bạn là trợ lý giải câu hỏi. Chỉ dùng nội dung câu hỏi bên d�
 Trả về DUY NHẤT một JSON hợp lệ, không markdown, theo mẫu:
 {"answer": "B", "explanation": "Giải thích ngắn", "confidence": 0.98}
 Quy tắc:
-- Câu trắc nghiệm: answer là chữ cái đáp án (A, B, C hoặc D).
-- Nếu câu hỏi thiếu dữ kiện, không rõ hoặc bị cắt xén: answer = "" và confidence = 0.
-- Không bịa đáp án. explanation tối đa 1 câu ngắn, cùng ngôn ngữ với câu hỏi.
+- Câu trắc nghiệm: answer là chữ cái đáp án có sẵn (A, B, C hoặc D), không bịa lựa chọn khác.
+- Nếu câu hỏi thiếu dữ kiện hoặc bị cắt xén: vẫn chọn đáp án có khả năng đúng nhất, đặt confidence thấp (dưới 0.5).
+- Chỉ để answer = "" khi không thể chọn gì. Khi đó explanation phải nói rõ thiếu thông tin gì.
+- explanation tối đa 1 câu ngắn, cùng ngôn ngữ với câu hỏi.
 
 Câu hỏi:
 """
+    private const val RETRY_NOTE = "Lần trước bạn chưa trả lời được. Hãy suy luận kỹ hơn từ phần nội dung đang có.\n"
 
-    fun build(question: DetectedQuestion): String = INSTRUCTIONS.trimIndent() + "\n" + question.toPrompt()
+    /** [retry] thêm lời nhắc suy luận kỹ hơn; các quy tắc giữ nguyên để đầu ra vẫn parse được. */
+    fun build(question: DetectedQuestion, retry: Boolean = false): String = buildString {
+        if (retry) append(RETRY_NOTE)
+        append(INSTRUCTIONS.trimIndent()).append('\n')
+        append(question.toPrompt())
+        if (question.missingLabels.isNotEmpty()) {
+            append("\nLưu ý: ảnh chụp có thể thiếu lựa chọn ${question.missingLabels.joinToString(", ")}.")
+        }
+    }
 }
 
 /**
- * Gọi AI có timeout và thử lại có kiểm soát. Không xếp hàng: service hủy lời giải cũ
- * khi câu hỏi đổi, nên câu mới luôn được gửi ngay.
+ * Gọi AI có timeout và thử lại có giới hạn ([retries], mặc định 2). Thử lại khi lỗi mạng, timeout
+ * hoặc AI chưa chắc. Mỗi lần thử dùng nhà cung cấp kế tiếp trong danh sách đã bật ([providerFor]),
+ * chỉ các nhà cung cấp người dùng đã bật và có key, nên không phát sinh model mới.
+ * Không xếp hàng: service hủy lời giải cũ khi câu hỏi đổi, nên câu mới luôn được gửi ngay.
  */
 class AiClient(
-    private val provider: AiProvider,
+    private val providerFor: (attempt: Int) -> AiProvider,
     private val timeoutMs: Long = 20_000,
-    private val maxAttempts: Int = 2,
+    private val retries: Int = 2,
     private val retryDelayMs: Long = 1_500,
 ) {
-    suspend fun solve(question: DetectedQuestion): SolveResult = attempt(question)
-
-    private suspend fun attempt(question: DetectedQuestion): SolveResult {
-        var lastFailure: SolveResult.Failed? = null
-        for (i in 0 until maxAttempts) {
-            try {
-                val raw = withTimeout(timeoutMs) { provider.generate(PromptBuilder.build(question)) }
-                return when (val parsed = AnswerParser.parse(raw, question.labels)) {
-                    is ParseResult.Valid -> SolveResult.Solved(parsed.answer)
-                    is ParseResult.Rejected -> SolveResult.Unclear(parsed.reason)
-                }
-            } catch (e: TimeoutCancellationException) {
-                lastFailure = SolveResult.Failed(FailureKind.TIMEOUT, "Hết thời gian chờ AI")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AiNotConfiguredException) {
-                return SolveResult.Failed(FailureKind.NOT_CONFIGURED, "AI chưa được cấu hình")
-            } catch (e: IOException) {
-                lastFailure = SolveResult.Failed(FailureKind.OFFLINE, "Không có kết nối mạng")
-            } catch (e: Exception) {
-                return SolveResult.Failed(FailureKind.UNKNOWN, "Lỗi AI: ${e.message ?: e::class.java.simpleName}")
-            }
-            if (i < maxAttempts - 1) delay(retryDelayMs)
+    /** [onRetry] được gọi trước mỗi lần thử lại, để giao diện hiện "đang thử model khác". */
+    suspend fun solve(question: DetectedQuestion, onRetry: () -> Unit = {}): SolveResult {
+        var last: SolveResult = SolveResult.Failed(FailureKind.UNKNOWN, "Lỗi AI")
+        for (attempt in 0..retries) {
+            if (attempt > 0) onRetry()
+            val result = once(question, attempt)
+            if (!isRecoverable(result)) return result
+            last = result
+            if (result is SolveResult.Failed && attempt < retries) delay(retryDelayMs)
         }
-        return lastFailure ?: SolveResult.Failed(FailureKind.UNKNOWN, "Lỗi AI")
+        return last
     }
+
+    private fun isRecoverable(result: SolveResult): Boolean = when (result) {
+        is SolveResult.Solved -> false
+        is SolveResult.Unclear -> true
+        is SolveResult.Failed -> result.kind == FailureKind.TIMEOUT || result.kind == FailureKind.OFFLINE
+    }
+
+    private suspend fun once(question: DetectedQuestion, attempt: Int): SolveResult =
+        try {
+            val raw = withTimeout(timeoutMs) {
+                providerFor(attempt).generate(PromptBuilder.build(question, retry = attempt > 0))
+            }
+            when (val parsed = AnswerParser.parse(raw, question.labels)) {
+                is ParseResult.Valid -> SolveResult.Solved(parsed.answer)
+                is ParseResult.Missing -> SolveResult.Unclear(parsed.detail, needsScan = true)
+                is ParseResult.Rejected -> SolveResult.Unclear(parsed.reason, needsScan = false)
+            }
+        } catch (e: TimeoutCancellationException) {
+            SolveResult.Failed(FailureKind.TIMEOUT, "Hết thời gian chờ AI")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiNotConfiguredException) {
+            SolveResult.Failed(FailureKind.NOT_CONFIGURED, "AI chưa được cấu hình")
+        } catch (e: IOException) {
+            SolveResult.Failed(FailureKind.OFFLINE, "Không có kết nối mạng")
+        } catch (e: Exception) {
+            SolveResult.Failed(FailureKind.UNKNOWN, "Lỗi AI: ${e.message ?: e::class.java.simpleName}")
+        }
 }

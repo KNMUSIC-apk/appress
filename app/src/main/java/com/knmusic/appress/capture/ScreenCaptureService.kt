@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -40,6 +41,7 @@ import com.knmusic.appress.core.NormRect
 import com.knmusic.appress.core.OcrLine
 import com.knmusic.appress.core.OptionMatcher
 import com.knmusic.appress.core.PickAction
+import com.knmusic.appress.core.ScanPhase
 import com.knmusic.appress.core.SelectMode
 import com.knmusic.appress.core.SolveResult
 import com.knmusic.appress.core.TapTarget
@@ -78,6 +80,9 @@ class ScreenCaptureService : Service() {
     private var pick: PendingPick? = null
     private var pickJob: Job? = null
 
+    /** Câu hỏi gần nhất, để nút Thử lại AI gọi lại mô hình mà không cần quét lại màn hình. */
+    private var lastQuestion: DetectedQuestion? = null
+
     /** Lần chạm gần nhất (khóa câu hỏi và thời điểm), để không chạm lặp cùng một câu. */
     private var lastTap: Pair<String, Long>? = null
 
@@ -97,6 +102,7 @@ class ScreenCaptureService : Service() {
             ACTION_PAUSE -> setPaused(true)
             ACTION_RESUME -> setPaused(false)
             ACTION_CONFIRM_PICK -> confirmPick()
+            ACTION_RETRY -> retryAnswer()
             ACTION_AUTO_STOP -> stopAutoSelect()
             ACTION_STOP -> stopMonitoring()
         }
@@ -146,6 +152,7 @@ class ScreenCaptureService : Service() {
                     latestQuestion = null,
                     latestAnswer = null,
                     solving = false,
+                    phase = ScanPhase.IDLE,
                     aiMessage = "Bấm Chọn vùng câu hỏi để bắt đầu.",
                 )
             }
@@ -183,92 +190,165 @@ class ScreenCaptureService : Service() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Lỗi khi quét vùng", e)
-                MonitorState.update { it.copy(capturing = false, solving = false) }
-                setMessage("Lỗi khi đọc vùng đã chọn: ${e.message ?: e::class.java.simpleName}")
+                endScan(ScanPhase.FAILED, "Lỗi khi đọc vùng đã chọn: ${e.message ?: e::class.java.simpleName}")
             }
         }
     }
 
     private suspend fun runScan(rect: NormRect, test: Boolean) {
         val startedAt = SystemClock.elapsedRealtime()
-        if (paused) return setMessage("Đang tạm dừng. Bấm Tiếp tục rồi chọn lại vùng.")
+        if (paused) return endScan(ScanPhase.FAILED, "Đang tạm dừng. Bấm Tiếp tục rồi chọn lại vùng.")
         if (!AppContainer.providers.hasUsable()) {
-            return setMessage("Chưa bật nhà cung cấp AI nào có API key. Mở Cài đặt để thêm.")
+            return endScan(ScanPhase.FAILED, "Chưa bật nhà cung cấp AI nào có API key. Mở Cài đặt để thêm.")
         }
         MonitorState.update {
-            it.copy(capturing = true, solving = false, latestAnswer = null, aiMessage = "Đang quét vùng đã chọn…")
+            it.copy(
+                capturing = true,
+                solving = false,
+                latestAnswer = null,
+                phase = ScanPhase.CAPTURING,
+                aiMessage = "Đang quét vùng đã chọn…",
+            )
         }
         // Đợi lớp chọn vùng biến khỏi màn hình để ảnh không chứa khung chọn.
         delay(OVERLAY_HIDE_MS)
         syncCaptureSize()
         val image = acquireImage()
         MonitorState.update { it.copy(capturing = false) }
-        if (image == null) return setMessage("Không lấy được khung hình. Hãy thử lại.")
+        if (image == null) return endScan(ScanPhase.FAILED, "Không lấy được khung hình. Hãy thử lại.")
 
         val bitmap = try {
             ImageCropper.crop(image, rect)
         } finally {
             image.close()
         }
-        // Kích thước màn hình lúc chụp: dùng để đổi toạ độ OCR thành điểm chạm và phát hiện xoay màn hình sau này.
-        val metrics = resources.displayMetrics
-        val frame = CaptureFrame(bitmap.width, bitmap.height, rect, metrics.widthPixels, metrics.heightPixels)
-        MonitorState.update { it.copy(aiMessage = "Đang đọc câu hỏi…") }
-        val ocrStart = SystemClock.elapsedRealtime()
         val recognized = try {
-            ocr.recognize(bitmap)
+            recognize(bitmap)
         } finally {
             bitmap.recycle()
         }
-        val ocrMs = SystemClock.elapsedRealtime() - ocrStart
-        Log.i(TAG, "OCR $ocrMs ms")
-        MonitorState.update { it.copy(lastOcrMs = ocrMs) }
-        if (recognized.text.isBlank()) return setMessage("Không đọc được chữ trong vùng đã chọn. Hãy khoanh sát câu hỏi hơn.")
+        if (recognized.text.isBlank()) {
+            return endScan(ScanPhase.NEED_CLEARER_SCAN, "Không đọc được chữ trong vùng đã chọn. Hãy khoanh sát câu hỏi hơn.")
+        }
 
         // Người dùng đã khoanh vùng, nên nếu không nhận ra cấu trúc câu hỏi thì gửi nguyên văn bản.
         val question = AppContainer.detector.detect(recognized.text)
             ?: DetectedQuestion(TextNormalizer.normalize(recognized.text), emptyList())
+        // Toạ độ OCR thuộc đúng ảnh đã đưa vào OCR (có thể đã phóng to), nên dùng kích thước của ảnh đó.
+        val metrics = resources.displayMetrics
+        val frame = CaptureFrame(recognized.inputWidth, recognized.inputHeight, rect, metrics.widthPixels, metrics.heightPixels)
         val solved = answer(question, startedAt) ?: return
         offerPick(question, solved, recognized.lines, frame, test)
     }
 
+    /** OCR; nếu không đọc được chữ thì thử lại một lần với ảnh phóng to 2×, vì chữ nhỏ thường đọc được khi to hơn. */
+    private suspend fun recognize(bitmap: Bitmap): Recognized {
+        MonitorState.update { it.copy(phase = ScanPhase.READING, aiMessage = "Đang đọc câu hỏi…") }
+        val start = SystemClock.elapsedRealtime()
+        var recognized = ocr.recognize(bitmap)
+        if (recognized.text.isBlank()) {
+            MonitorState.update { it.copy(phase = ScanPhase.IMPROVING_OCR, aiMessage = "Đang cải thiện OCR…") }
+            val big = Bitmap.createScaledBitmap(bitmap, bitmap.width * 2, bitmap.height * 2, true)
+            recognized = try {
+                ocr.recognize(big)
+            } finally {
+                big.recycle()
+            }
+        }
+        val ocrMs = SystemClock.elapsedRealtime() - start
+        Log.i(TAG, "OCR $ocrMs ms")
+        MonitorState.update { it.copy(lastOcrMs = ocrMs) }
+        return recognized
+    }
+
+    /** Gọi AI cho câu hỏi và cập nhật phase. Trả về đáp án để khớp với màn hình, hoặc null khi không có đáp án dùng được. */
     private suspend fun answer(question: DetectedQuestion, startedAt: Long): Answer? {
-        MonitorState.update { it.copy(latestQuestion = question.stem) }
+        lastQuestion = question
+        MonitorState.update { it.copy(latestQuestion = question.stem, latestAnswer = null, phase = ScanPhase.ANALYZING) }
         AppContainer.history.find(question.fingerprint)?.let { cached ->
-            MonitorState.update { it.copy(latestAnswer = cached, aiMessage = "Đã có đáp án · lấy từ bộ nhớ đệm") }
+            MonitorState.update {
+                it.copy(latestAnswer = cached, phase = ScanPhase.ANSWER_READY, aiMessage = "Đã có đáp án · lấy từ bộ nhớ đệm")
+            }
             return cached
         }
         MonitorState.update { it.copy(solving = true, aiMessage = "AI đang suy nghĩ…") }
         val aiStart = SystemClock.elapsedRealtime()
-        val result = AppContainer.ai.solve(question)
+        val result = AppContainer.ai.solve(question) {
+            MonitorState.update { it.copy(phase = ScanPhase.RETRYING, aiMessage = "AI chưa chắc, đang thử model khác…") }
+        }
         // Lượt đã bị thay bằng vùng khác thì không ghi đáp án cũ lên màn hình.
         currentCoroutineContext().ensureActive()
         return when (result) {
             is SolveResult.Solved -> {
-                AppContainer.history.remember(question, result.answer)
+                val found = result.answer
                 val aiMs = SystemClock.elapsedRealtime() - aiStart
                 val total = SystemClock.elapsedRealtime() - startedAt
                 Log.i(TAG, "AI $aiMs ms, tổng $total ms")
+                // Đáp án độ tin cậy thấp vẫn hiện nhưng không lưu bộ nhớ đệm, để lần sau còn được thử lại.
+                val low = found.lowConfidence
+                if (!low) AppContainer.history.remember(question, found)
                 MonitorState.update {
                     it.copy(
-                        latestAnswer = result.answer,
+                        latestAnswer = found,
                         solving = false,
-                        aiMessage = "Đã có đáp án · $total ms",
+                        phase = if (low) ScanPhase.LOW_CONFIDENCE else ScanPhase.ANSWER_READY,
+                        aiMessage = if (low) {
+                            "Độ tin cậy ${percent(found.confidence)}: đáp án có thể sai. Bấm Thử lại AI hoặc quét lại vùng."
+                        } else {
+                            "Đã có đáp án · $total ms"
+                        },
                         lastAiMs = aiMs,
                         lastTotalMs = total,
                     )
                 }
-                result.answer
+                found
             }
             is SolveResult.Unclear -> {
-                MonitorState.update { it.copy(latestAnswer = null, solving = false, aiMessage = result.message) }
+                val (phase, text) = if (result.needsScan) {
+                    val lacking = question.missingLabels.takeIf { it.isNotEmpty() }
+                        ?.let { " Ảnh chụp thiếu lựa chọn ${it.joinToString(", ")}." }.orEmpty()
+                    ScanPhase.NEED_CLEARER_SCAN to
+                        "AI chưa đủ thông tin: ${result.message.trimEnd('.')}.$lacking Hãy quét lại vùng rõ hơn."
+                } else {
+                    ScanPhase.FAILED to "AI chưa trả lời được: ${result.message.trimEnd('.')}. Bấm Thử lại AI."
+                }
+                MonitorState.update { it.copy(latestAnswer = null, solving = false, phase = phase, aiMessage = text) }
                 null
             }
             is SolveResult.Failed -> {
-                MonitorState.update { it.copy(solving = false, aiMessage = result.message) }
+                MonitorState.update {
+                    it.copy(
+                        latestAnswer = null,
+                        solving = false,
+                        phase = ScanPhase.FAILED,
+                        aiMessage = "${result.message}. Bấm Thử lại AI.",
+                    )
+                }
                 null
             }
         }
+    }
+
+    /** Thử lại AI cho câu vừa đọc. Không đọc lại màn hình và không tự chạm, vì màn hình có thể đã đổi. */
+    private fun retryAnswer() {
+        val question = lastQuestion ?: return setMessage("Chưa có câu hỏi nào để thử lại. Bấm Chọn vùng câu hỏi.")
+        cancelPick()
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            try {
+                answer(question, SystemClock.elapsedRealtime())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Lỗi khi thử lại AI", e)
+                endScan(ScanPhase.FAILED, "Lỗi khi thử lại AI: ${e.message ?: e::class.java.simpleName}")
+            }
+        }
+    }
+
+    /** Kết thúc một lượt quét với phase rõ ràng, để lượt sau bắt đầu từ trạng thái sạch. */
+    private fun endScan(phase: ScanPhase, text: String) {
+        MonitorState.update { it.copy(phase = phase, capturing = false, solving = false, aiMessage = text) }
     }
 
     /**
@@ -442,6 +522,7 @@ class ScreenCaptureService : Service() {
                 startedAtMillis = null,
                 solving = false,
                 capturing = false,
+                phase = ScanPhase.IDLE,
                 aiMessage = message ?: it.aiMessage,
             )
         }
@@ -451,6 +532,7 @@ class ScreenCaptureService : Service() {
 
     private fun releaseCapture() {
         cancelPick()
+        lastQuestion = null
         selection?.dismiss()
         selection = null
         scanJob?.cancel()
@@ -510,6 +592,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_SCAN = "com.knmusic.appress.action.SCAN"
         const val ACTION_TEST_SCAN = "com.knmusic.appress.action.TEST_SCAN"
         const val ACTION_CONFIRM_PICK = "com.knmusic.appress.action.CONFIRM_PICK"
+        const val ACTION_RETRY = "com.knmusic.appress.action.RETRY"
         const val ACTION_AUTO_STOP = "com.knmusic.appress.action.AUTO_STOP"
         const val ACTION_PAUSE = "com.knmusic.appress.action.PAUSE"
         const val ACTION_RESUME = "com.knmusic.appress.action.RESUME"

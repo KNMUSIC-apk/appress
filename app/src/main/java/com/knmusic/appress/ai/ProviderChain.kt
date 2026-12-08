@@ -9,6 +9,13 @@ import java.io.IOException
 /** Một nhà cung cấp đang bật, có key, kèm id để ghi trạng thái. */
 class ProviderEntry(val id: ProviderId, val provider: AiProvider)
 
+/** Lượt thử thứ [attempt] bắt đầu từ nhà cung cấp kế tiếp, rồi quay vòng. Thứ tự ưu tiên vẫn giữ nguyên. */
+fun List<ProviderEntry>.rotatedFrom(attempt: Int): List<ProviderEntry> {
+    if (isEmpty()) return this
+    val k = attempt % size
+    return drop(k) + take(k)
+}
+
 /**
  * Thử lần lượt các nhà cung cấp theo thứ tự ưu tiên. Lỗi, hết quota hoặc không kết nối được
  * thì ghi trạng thái, nghỉ một khoảng và chuyển sang nhà cung cấp kế tiếp.

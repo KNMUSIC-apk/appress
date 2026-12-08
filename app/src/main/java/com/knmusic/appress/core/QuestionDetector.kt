@@ -5,6 +5,10 @@ data class Option(val label: Char, val text: String)
 data class DetectedQuestion(val stem: String, val options: List<Option>) {
     val labels: Set<Char> = options.map { it.label }.toSet()
 
+    /** Nhãn nằm giữa A và nhãn lớn nhất nhưng không có trong ảnh chụp, thường do chụp thiếu. */
+    val missingLabels: List<Char> =
+        if (options.isEmpty()) emptyList() else ('A'..options.maxOf { it.label }).filter { it !in labels }
+
     /** Khóa dùng cho cache và chống xử lý trùng. */
     val fingerprint: String = TextNormalizer.key(
         stem + " " + options.joinToString(" ") { "${it.label} ${it.text}" }
