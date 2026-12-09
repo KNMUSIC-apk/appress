@@ -38,7 +38,7 @@ class QuestionDetector {
     private val hasDigit = Regex("\\d")
 
     fun detect(ocrText: String): DetectedQuestion? {
-        val lines = ocrText.lines().map(TextNormalizer::normalize).filter { it.isNotEmpty() }
+        val lines = mergeWrappedOptions(ocrText.lines().map(TextNormalizer::normalize).filter { it.isNotEmpty() })
         if (lines.isEmpty()) return null
 
         val optionCandidates = lines.mapNotNull { line ->
@@ -56,17 +56,41 @@ class QuestionDetector {
         if (stemLines.isEmpty()) return null
 
         val questionIndex = stemLines.indexOfLast { isQuestionLine(it, hasOptions) }
-        val index = when {
-            questionIndex >= 0 -> questionIndex
-            hasOptions -> stemLines.lastIndex
+        val all = stemLines.joinToString(" ")
+        val stemText = when {
+            questionIndex >= 0 ->
+                stemLines.subList(stemStart(stemLines, questionIndex), questionIndex + 1).joinToString(" ")
+            hasOptions ->
+                stemLines.subList(stemStart(stemLines, stemLines.lastIndex), stemLines.size).joinToString(" ")
+            // Không có từ khóa nhưng đoạn dài có số hoặc công thức: người dùng đã khoanh vùng, nên vẫn gửi cho AI.
+            all.length >= LONG_TEXT_CHARS && mathStatement.containsMatchIn(all) -> all
             else -> return null
         }
 
-        val start = stemStart(stemLines, index)
-        val stem = stemLines.subList(start, index + 1).joinToString(" ").take(MAX_STEM_CHARS)
+        // Đề quá dài thì giữ phần cuối, vì câu hỏi thường nằm ở cuối; cắt phần đầu sẽ mất yêu cầu của đề.
+        val stem = if (stemText.length <= MAX_STEM_CHARS) {
+            stemText
+        } else {
+            stemText.takeLast(MAX_STEM_CHARS).substringAfter(' ')
+        }
         if (stem.length < MIN_STEM_CHARS) return null
 
         return DetectedQuestion(stem, options)
+    }
+
+    /**
+     * OCR hay tách một đáp án dài thành nhiều dòng. Dòng tiếp theo bắt đầu bằng chữ thường được nối vào
+     * đáp án đứng trước, để không mất nội dung lựa chọn. Dòng viết hoa là câu mới nên không nối.
+     */
+    private fun mergeWrappedOptions(lines: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        for (line in lines) {
+            val last = out.lastOrNull()
+            val continuation = last != null && optionLine.matches(last) &&
+                line.first().isLowerCase() && !optionLine.matches(line)
+            if (continuation) out[out.lastIndex] = "$last $line" else out += line
+        }
+        return out
     }
 
     private fun isQuestionLine(line: String, hasOptions: Boolean): Boolean {
@@ -89,6 +113,7 @@ class QuestionDetector {
     private companion object {
         const val MAX_STEM_CHARS = 1200
         const val MIN_STEM_CHARS = 6
+        const val LONG_TEXT_CHARS = 60
         const val MARKER_LOOKBACK = 5
     }
 }
