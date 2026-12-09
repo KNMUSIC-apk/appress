@@ -177,6 +177,17 @@ class AiClientTest {
     }
 
     @Test
+    fun totalBudgetStopsRetriesWhenTimeIsUp() = runBlocking {
+        var now = 0L
+        // Mỗi lần gọi tốn 60 ms (đồng hồ giả). Ngân sách 100 ms: chỉ kịp 2 lần thử.
+        val p = ScriptedProvider { now += 60; throw IOException("down") }
+        val c = AiClient({ p }, timeoutMs = 1_000, retries = 2, retryDelayMs = 1, budgetMs = 100, nowMs = { now })
+        val r = c.solve(question)
+        assertEquals(FailureKind.OFFLINE, (r as SolveResult.Failed).kind)
+        assertEquals(2, p.calls)
+    }
+
+    @Test
     fun cancelledRequestThrowsInsteadOfReportingFailure() = runBlocking {
         val p = ScriptedProvider { delay(10_000); "" }
         val job = async { client(p, timeoutMs = 20_000).solve(question) }

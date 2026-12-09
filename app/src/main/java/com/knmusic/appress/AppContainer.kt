@@ -30,17 +30,18 @@ object AppContainer {
         private set
 
     /**
-     * Mỗi nhà cung cấp tối đa khoảng 10 giây (4 giây kết nối, 6 giây chờ đọc). Chuỗi đã tự chuyển
-     * sang nhà cung cấp kế tiếp nên không thử lại cả chuỗi; 20 giây là chốt an toàn cho mỗi lượt.
-     * Lượt thử lại bắt đầu từ nhà cung cấp kế tiếp trong danh sách đã bật.
+     * Ngân sách AI tối đa 7 giây cho cả lượt (kể cả thử lại), để cộng với chụp và OCR nằm dưới 10 giây.
+     * Chuỗi đã tự chuyển sang nhà cung cấp kế tiếp; lượt thử lại bắt đầu từ nhà cung cấp kế tiếp trong danh sách đã bật.
      */
     val ai: AiClient by lazy {
         AiClient(
             providerFor = { attempt ->
                 ProviderChain({ providers.activeEntries().rotatedFrom(attempt) }, health)
             },
-            timeoutMs = 20_000,
+            timeoutMs = 7_000,
             retries = 2,
+            retryDelayMs = 300,
+            budgetMs = 7_000,
         )
     }
 

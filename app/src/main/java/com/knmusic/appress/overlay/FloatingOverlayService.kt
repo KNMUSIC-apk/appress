@@ -50,6 +50,7 @@ class FloatingOverlayService : Service() {
     private lateinit var pickButton: TextView
     private lateinit var stopAutoButton: TextView
     private lateinit var retryRow: LinearLayout
+    private lateinit var hintView: TextView
     private var lastStatus = MonitorStatus.IDLE
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -100,10 +101,7 @@ class FloatingOverlayService : Service() {
         lastStatus = state.status
         // Ẩn bong bóng khi đang chụp để không lọt vào ảnh vùng câu hỏi.
         root.visibility = if (state.capturing || state.tapping || state.selecting) View.INVISIBLE else View.VISIBLE
-        // Khi thu gọn, bong bóng hiện luôn đáp án (kèm dấu ? nếu độ tin cậy thấp) để không cần mở panel.
-        bubble.text = state.latestAnswer?.takeIf { it.answer.length <= 2 }
-            ?.let { if (it.lowConfidence) "${it.answer}?" else it.answer }
-            ?: "AI"
+        renderBubble(state, expanded = panel.visibility == View.VISIBLE)
         statusView.text = when {
             state.capturing -> "Đang quét vùng…"
             state.tapping -> "Đang chạm đáp án…"
@@ -137,12 +135,26 @@ class FloatingOverlayService : Service() {
             setTextColor(COLOR_BUBBLE_TEXT)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(COLOR_ACCENT)
+                setColor(COLOR_BUBBLE_BG)
             }
             layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
             setOnTouchListener(DragAndTapListener())
         }
         root.addView(bubble)
+        // Đáp án dài (câu hỏi tự luận) không vừa bong bóng: hiện ở ô này khi đang thu gọn.
+        hintView = label(13f, COLOR_TEXT).apply {
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(COLOR_SURFACE)
+            }
+            visibility = View.GONE
+        }
+        root.addView(hintView, LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -239,7 +251,19 @@ class FloatingOverlayService : Service() {
         setOnClickListener { onClick() }
     }
 
+    /** Khi thu gọn, bong bóng hiện đáp án ngắn (kèm ? nếu độ tin cậy thấp) để không cần mở panel. */
+    private fun renderBubble(state: com.knmusic.appress.core.MonitorUiState, expanded: Boolean) {
+        val answer = state.latestAnswer
+        bubble.text = answer?.takeIf { it.answer.length <= 2 }
+            ?.let { if (it.lowConfidence) "${it.answer}?" else it.answer }
+            ?: "AI"
+        hintView.text = answer?.let { if (it.lowConfidence) "${it.answer} (độ tin cậy thấp)" else it.answer }
+        hintView.visibility = if (!expanded && answer != null && answer.answer.length > 2) View.VISIBLE else View.GONE
+    }
+
     private fun togglePanel() {
+        val expanding = panel.visibility != View.VISIBLE
+        renderBubble(MonitorState.state.value, expanded = expanding)
         if (panel.visibility == View.VISIBLE) {
             panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(ENTER_MS).setInterpolator(easeOut)
                 .withEndAction { panel.visibility = View.GONE }
@@ -295,6 +319,8 @@ class FloatingOverlayService : Service() {
         const val TAP_SLOP_PX = 16f
         val RECOVERY_PHASES = setOf(ScanPhase.LOW_CONFIDENCE, ScanPhase.NEED_CLEARER_SCAN, ScanPhase.FAILED)
         val COLOR_ACCENT = 0xFFF2C078.toInt()
+        // Bong bóng AI bán trong suốt; chữ trên bong bóng vẫn đặc để đọc rõ.
+        val COLOR_BUBBLE_BG = 0x99F2C078.toInt()
         // Nền panel bán trong suốt (alpha ~60%) để không che nội dung app bên dưới.
         val COLOR_SURFACE = 0x991B2428.toInt()
         val COLOR_TEXT = 0xFFF2F5F6.toInt()

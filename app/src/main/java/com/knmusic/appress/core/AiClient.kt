@@ -70,16 +70,26 @@ class AiClient(
     private val timeoutMs: Long = 20_000,
     private val retries: Int = 2,
     private val retryDelayMs: Long = 1_500,
+    /** Tổng thời gian cho mọi lần thử. Hết ngân sách thì không thử thêm, nên lượt trả lời có giới hạn rõ ràng. */
+    private val budgetMs: Long = Long.MAX_VALUE,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** [onRetry] được gọi trước mỗi lần thử lại, để giao diện hiện "đang thử model khác". */
     suspend fun solve(question: DetectedQuestion, onRetry: () -> Unit = {}): SolveResult {
-        var last: SolveResult = SolveResult.Failed(FailureKind.UNKNOWN, "Lỗi AI")
+        val start = nowMs()
+        fun left() = budgetMs - (nowMs() - start)
+        var last: SolveResult = SolveResult.Failed(FailureKind.TIMEOUT, "Hết thời gian chờ AI")
         for (attempt in 0..retries) {
+            if (left() <= 0) break
             if (attempt > 0) onRetry()
-            val result = once(question, attempt)
+            val result = once(question, attempt, minOf(timeoutMs, left()))
             if (!isRecoverable(result)) return result
             last = result
-            if (result is SolveResult.Failed && attempt < retries) delay(retryDelayMs)
+            if (result is SolveResult.Failed && attempt < retries) {
+                val wait = minOf(retryDelayMs, left())
+                if (wait <= 0) break
+                delay(wait)
+            }
         }
         return last
     }
@@ -90,9 +100,9 @@ class AiClient(
         is SolveResult.Failed -> result.kind == FailureKind.TIMEOUT || result.kind == FailureKind.OFFLINE
     }
 
-    private suspend fun once(question: DetectedQuestion, attempt: Int): SolveResult =
+    private suspend fun once(question: DetectedQuestion, attempt: Int, timeout: Long): SolveResult =
         try {
-            val raw = withTimeout(timeoutMs) {
+            val raw = withTimeout(timeout) {
                 providerFor(attempt).generate(PromptBuilder.build(question, retry = attempt > 0))
             }
             when (val parsed = AnswerParser.parse(raw, question.labels)) {
