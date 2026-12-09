@@ -15,4 +15,6 @@ enum class ProviderId(
     OPENAI("OpenAI", "openai", "https://api.openai.com/v1", "gpt-4o-mini"),
     MISTRAL("Mistral", "mistral", "https://api.mistral.ai/v1", "mistral-small-latest"),
     GEMINI("Gemini", "gemini", GeminiProvider.DEFAULT_BASE_URL, GeminiProvider.DEFAULT_MODEL),
+    // Thêm cuối danh sách để không đổi thứ tự ưu tiên của các nhà cung cấp đã có.
+    DEEPSEEK("DeepSeek", "deepseek", "https://api.deepseek.com", "deepseek-chat"),
 }

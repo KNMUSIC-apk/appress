@@ -29,7 +29,7 @@
                          │                                  ▼
                          │                      ProviderChain (AiProvider): thử theo thứ tự ưu tiên,
                          │                        bỏ qua nhà cung cấp đang nghỉ
-                         │                        ├─ OpenAiCompatibleProvider (OpenAI, Groq, OpenRouter, Mistral)
+                         │                        ├─ OpenAiCompatibleProvider (OpenAI, Groq, OpenRouter, Mistral, DeepSeek)
                          │                        └─ GeminiProvider (REST generateContent)
                          │                        key và model đọc từ ProviderSettingsStore
                          │                                  │ văn bản thô
@@ -83,7 +83,7 @@ Nhánh tự chọn (chỉ khi người dùng bật, có quyền trợ năng, và
 - **Không có DI framework.** `AppContainer` là đủ cho app nhỏ này.
 - **API key do người dùng nhập, không đóng gói.** Mỗi nhà cung cấp có key riêng, được mã hóa AES-GCM bằng khóa trong Android Keystore (`SecretBox`) và lưu trong SharedPreferences của app. Provider đọc key và model mỗi lần gọi nên thay đổi có hiệu lực ngay. Không có backend trung gian; đánh đổi là key nằm trên máy người dùng.
 - **Fallback theo chuỗi, không thử lại cả chuỗi.** `ProviderChain` thử từng nhà cung cấp theo thứ tự. Lỗi được phân loại (`FailureReason`) để quyết định thời gian nghỉ: 429 theo `Retry-After` (mặc định 60 giây), 5xx và mất mạng 30 giây, key sai đến khi key đổi, lỗi model 60 giây, bị chặn nội dung thì không nghỉ. mỗi nhà cung cấp có tối đa 4 giây kết nối và 6 giây chờ đọc (timeout phải nằm ở tầng HTTP, vì `withTimeout` không cắt được lệnh gọi đang block); `AiClient` thử tối đa 3 lần (lần đầu và 2 lần thử lại), tất cả trong ngân sách 7 giây cho cả lượt; hết ngân sách thì dừng thử. Cộng với chụp và OCR, lượt thường dưới 10 giây.
-- **Một API tương thích OpenAI cho bốn nhà cung cấp.** OpenAI, Groq, OpenRouter và Mistral đều dùng `/chat/completions` với `Authorization: Bearer`, nên dùng chung `OpenAiCompatibleProvider` với base URL khác nhau. Gemini có REST riêng nên giữ `GeminiProvider`.
+- **Một API tương thích OpenAI cho năm nhà cung cấp.** OpenAI, Groq, OpenRouter, Mistral và DeepSeek đều dùng `/chat/completions` với `Authorization: Bearer`, nên dùng chung `OpenAiCompatibleProvider` với base URL khác nhau. Gemini có REST riêng nên giữ `GeminiProvider`.
 - **Không có key thì không giải.** `ScreenCaptureService` kiểm tra `ProviderManager.hasUsable()` và báo trong trạng thái; nút Bắt đầu chuyển sang màn Cài đặt.
 - **Giới hạn chỉ hiện khi có dữ liệu thật.** `limitFrom` chỉ đọc `x-ratelimit-*`. Nhà cung cấp không trả header thì UI nói rõ là không có thông tin.
 - **Gọi HTTP không cần SDK.** `httpCall` dùng `HttpURLConnection`. Unit test dùng MockWebServer vì `com.sun.net.httpserver` không có trên classpath unit test của Android.

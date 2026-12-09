@@ -1,6 +1,6 @@
 # AI Solver — Trợ lý giải câu hỏi trên màn hình
 
-Ứng dụng Android (Kotlin, Jetpack Compose, Material 3). Bạn khoanh vùng câu hỏi trên màn hình, app đọc chữ trong vùng đó bằng OCR cục bộ, gửi nội dung cho một trong các nhà cung cấp AI (Groq, OpenRouter, OpenAI, Mistral, Gemini) và hiển thị đáp án trong một bong bóng nổi trên ứng dụng khác.
+Ứng dụng Android (Kotlin, Jetpack Compose, Material 3). Bạn khoanh vùng câu hỏi trên màn hình, app đọc chữ trong vùng đó bằng OCR cục bộ, gửi nội dung cho một trong các nhà cung cấp AI (Groq, OpenRouter, OpenAI, Mistral, Gemini, DeepSeek) và hiển thị đáp án trong một bong bóng nổi trên ứng dụng khác.
 
 > **Trạng thái:** mã nguồn đã đầy đủ các thành phần chính, nhưng **chưa được build APK và chưa chạy trên thiết bị** trong môi trường phát triển. Xem mục [Giới hạn đã biết](#giới-hạn-đã-biết). Các test logic thuần Kotlin chạy trên JVM trong GitHub Actions.
 
@@ -29,7 +29,7 @@
 
 - Android 10 trở lên (API 29).
 - Android Studio mới nhất (hoặc JDK 17 + Gradle wrapper đi kèm).
-- Ít nhất một API key từ: Groq, OpenRouter, OpenAI, Mistral hoặc Gemini. Gemini có gói miễn phí tại [Google AI Studio](https://aistudio.google.com/app/apikey).
+- Ít nhất một API key từ: Groq, OpenRouter, OpenAI, Mistral, DeepSeek hoặc Gemini. Gemini có gói miễn phí tại [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ## Cấu trúc
 
@@ -48,7 +48,7 @@ app/src/main/java/com/knmusic/appress/
 ├── ai/                       # Nhà cung cấp AI, chuỗi ưu tiên, trạng thái lỗi
 │   ├── ProviderChain.kt      # Thử theo thứ tự, lỗi/hết quota thì chuyển nhà cung cấp kế tiếp
 │   ├── ProviderManager.kt    # Dựng nhà cung cấp từ cài đặt; lưu key; kiểm tra kết nối
-│   ├── OpenAiCompatibleProvider.kt  # OpenAI, Groq, OpenRouter, Mistral (API tương thích OpenAI)
+│   ├── OpenAiCompatibleProvider.kt  # OpenAI, Groq, OpenRouter, Mistral, DeepSeek (API tương thích OpenAI)
 │   ├── GeminiProvider.kt     # Gemini qua REST (generateContent)
 │   ├── ModelCatalog.kt       # Tải danh sách model thật từ API của nhà cung cấp
 │   └── ProviderHealth.kt     # Trạng thái lỗi, thời gian nghỉ, giới hạn còn lại
